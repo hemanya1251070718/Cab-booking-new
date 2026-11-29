@@ -32,9 +32,10 @@ int main() {
         std::cout << "  " << UI::BOLD_CYAN << "[1]" << UI::BOLD_WHITE << " Customer Portal    " << UI::GRAY << "--> Book Rides, Recharge Wallet & View History" << UI::RESET << "\n";
         std::cout << "  " << UI::BOLD_CYAN << "[2]" << UI::BOLD_WHITE << " Driver Portal      " << UI::GRAY << "--> Manage Status, Active Location & Earnings" << UI::RESET << "\n";
         std::cout << "  " << UI::BOLD_CYAN << "[3]" << UI::BOLD_WHITE << " Admin Dashboard    " << UI::GRAY << "--> Fleet Telemetry, Customers & Driver Roster" << UI::RESET << "\n";
-        std::cout << "  " << UI::BOLD_RED  << "[4]" << UI::BOLD_WHITE << " Exit Application   " << UI::GRAY << "--> Save All Telemetry Data & Exit" << UI::RESET << "\n";
+        std::cout << "  " << UI::BOLD_CYAN << "[4]" << UI::BOLD_WHITE << " OOP Diagnostics    " << UI::GRAY << "--> Live Syllabus (Unit 2-6) Architecture Demo" << UI::RESET << "\n";
+        std::cout << "  " << UI::BOLD_RED  << "[5]" << UI::BOLD_WHITE << " Exit Application   " << UI::GRAY << "--> Save All Telemetry Data & Exit" << UI::RESET << "\n";
         UI::printDivider();
-        std::cout << UI::BOLD_YELLOW << "  Select menu option [1-4]: " << UI::RESET;
+        std::cout << UI::BOLD_YELLOW << "  Select menu option [1-5]: " << UI::RESET;
 
         int choice;
         if (!(std::cin >> choice)) {
@@ -44,7 +45,7 @@ int main() {
             }
             std::cin.clear();
             std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-            std::cout << UI::BOLD_RED << "\n  [ERROR] Invalid input! Please enter a number between 1 and 4.\n" << UI::RESET;
+            std::cout << UI::BOLD_RED << "\n  [ERROR] Invalid input! Please enter a number between 1 and 5.\n" << UI::RESET;
             UI::pauseConsole();
             continue;
         }
@@ -60,12 +61,17 @@ int main() {
                 handleAdminPortal(manager);
                 break;
             case 4:
+                UI::clearScreen();
+                manager->runOOPDiagnostics();
+                UI::pauseConsole();
+                break;
+            case 5:
                 running = false;
                 UI::showProgressBar("Saving network state & trips to CSV files", 1000);
                 UI::typewriterPrint("\n  Thank you for using Cab Express India! Have a safe trip.\n\n", 20);
                 break;
             default:
-                std::cout << UI::BOLD_RED << "\n  [ERROR] Option not recognized! Select between 1 and 4.\n" << UI::RESET;
+                std::cout << UI::BOLD_RED << "\n  [ERROR] Option not recognized! Select between 1 and 5.\n" << UI::RESET;
                 UI::pauseConsole();
                 break;
         }
@@ -187,17 +193,19 @@ void handleCustomerPortal(BookingManager* manager) {
                     throw InvalidInputException("Distance", "Distance must be greater than 0");
                 }
 
-                // Show Cab Options & Dynamic Dynamic Fare Estimation
-                UI::printSubHeader("Available Cab Categories & Fare Estimates");
+                // Show Cab Options & Dynamic Fare Estimation
+                UI::printSubHeader("Available Cab Categories & Fare Estimates (Surge: " + manager->getSurgeStrategyName() + ")");
                 double miniFare  = manager->estimateFare("mini", distanceKm);
                 double sedanFare = manager->estimateFare("sedan", distanceKm);
                 double suvFare   = manager->estimateFare("suv", distanceKm);
+                double evFare    = manager->estimateFare("ev", distanceKm);
 
                 std::cout << "  " << UI::BOLD_CYAN << "[1] Mini Cab (Economy) " << UI::RESET << " -- Est: " << UI::BOLD_GREEN << "Rs " << std::fixed << std::setprecision(2) << miniFare << UI::RESET << " (4 Seats)\n";
                 std::cout << "  " << UI::BOLD_CYAN << "[2] Sedan Cab (Comfort)" << UI::RESET << " -- Est: " << UI::BOLD_GREEN << "Rs " << std::fixed << std::setprecision(2) << sedanFare << UI::RESET << " (4 Seats + Luggage)\n";
                 std::cout << "  " << UI::BOLD_CYAN << "[3] SUV Cab (7-Seater) " << UI::RESET << " -- Est: " << UI::BOLD_GREEN << "Rs " << std::fixed << std::setprecision(2) << suvFare << UI::RESET << " (7 Seats + XL Capacity)\n";
+                std::cout << "  " << UI::BOLD_CYAN << "[4] Electric EV Cab    " << UI::RESET << " -- Est: " << UI::BOLD_GREEN << "Rs " << std::fixed << std::setprecision(2) << evFare << UI::RESET << " (Zero Emission Eco)\n";
                 UI::printDivider();
-                std::cout << UI::BOLD_YELLOW << "  Select preferred cab type [1-3]: " << UI::RESET;
+                std::cout << UI::BOLD_YELLOW << "  Select preferred cab type [1-4]: " << UI::RESET;
 
                 int cabChoice;
                 std::cin >> cabChoice;
@@ -206,6 +214,7 @@ void handleCustomerPortal(BookingManager* manager) {
                 if (cabChoice == 1) selectedCategory = "mini";
                 else if (cabChoice == 2) selectedCategory = "sedan";
                 else if (cabChoice == 3) selectedCategory = "suv";
+                else if (cabChoice == 4) selectedCategory = "ev";
                 else {
                     std::cout << UI::BOLD_RED << "\n  [ERROR] Invalid category selected!\n" << UI::RESET;
                     UI::pauseConsole();

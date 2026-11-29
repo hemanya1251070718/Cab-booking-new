@@ -9,6 +9,7 @@
 #include "CabFactory.h"
 #include "SurgePricingStrategy.h"
 #include "AuditLedger.h"
+#include "FleetTemplates.h"
 #include <vector>
 #include <memory>
 #include <map>
@@ -33,6 +34,7 @@ private:
     std::shared_ptr<ISurgeStrategy> activeSurgeStrategy;
     std::string surgeModeName;
     AuditLedger auditLedger;
+    CircularAuditBuffer<std::string, 50> liveTelemetryBuffer;
     mutable std::mutex managerMutex;
 
     // Static Data Members (Unit 2)
@@ -98,6 +100,12 @@ public:
     const std::vector<Trip>& getAllTrips() const;
     const AuditLedger& getAuditLedger() const;
     void logWalletRecharge(const std::string& customerID, double amount);
+
+    // Template-powered Analytics & Diagnostics (Unit 6)
+    double getAverageCustomerRating() const;
+    double getAverageDriverRating() const;
+    std::vector<std::string> getLiveTelemetryLogs() const;
+    void runOOPDiagnostics() const;
 };
 
 #endif // BOOKINGMANAGER_H

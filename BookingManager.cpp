@@ -90,48 +90,90 @@ void BookingManager::initializeDefaultData() {
     saveData();
 }
 
+static std::string escapeCSV(const std::string& field) {
+    if (field.find(',') == std::string::npos && field.find('"') == std::string::npos) {
+        return field;
+    }
+    std::string out = "\"";
+    for (char c : field) {
+        if (c == '"') out += "\"\"";
+        else out += c;
+    }
+    out += "\"";
+    return out;
+}
+
+static std::vector<std::string> parseCSVRow(const std::string& line) {
+    std::vector<std::string> cols;
+    std::string cur;
+    bool inQuotes = false;
+    for (size_t i = 0; i < line.size(); ++i) {
+        char c = line[i];
+        if (c == '"') {
+            if (inQuotes && i + 1 < line.size() && line[i + 1] == '"') {
+                cur += '"';
+                ++i;
+            } else {
+                inQuotes = !inQuotes;
+            }
+        } else if (c == ',' && !inQuotes) {
+            cols.push_back(cur);
+            cur.clear();
+        } else {
+            cur += c;
+        }
+    }
+    cols.push_back(cur);
+    return cols;
+}
+
 void BookingManager::saveData() {
     // Save Customers
     std::ofstream custFile("customers.csv");
-    if (custFile.is_open()) {
+    if (custFile.is_open() && custFile.good()) {
         for (const auto& c : customers) {
-            custFile << c->getId() << "," << c->getName() << "," << c->getPhone() << ","
-                     << c->getEmail() << "," << c->getWalletBalance() << "," << c->getRating() << "\n";
+            custFile << escapeCSV(c->getId()) << "," << escapeCSV(c->getName()) << ","
+                     << escapeCSV(c->getPhone()) << "," << escapeCSV(c->getEmail()) << ","
+                     << c->getWalletBalance() << "," << c->getRating() << "\n";
         }
         custFile.close();
     }
 
     // Save Drivers
     std::ofstream drvFile("drivers.csv");
-    if (drvFile.is_open()) {
+    if (drvFile.is_open() && drvFile.good()) {
         for (const auto& d : drivers) {
-            drvFile << d->getId() << "," << d->getName() << "," << d->getPhone() << ","
-                    << d->getEmail() << "," << d->getLicenseNumber() << "," << d->getCurrentLocation()
-                    << "," << d->getAssignedCabID() << "," << (d->getAvailability() ? "1" : "0")
-                    << "," << d->getTotalEarnings() << "," << d->getRating() << "\n";
+            drvFile << escapeCSV(d->getId()) << "," << escapeCSV(d->getName()) << ","
+                    << escapeCSV(d->getPhone()) << "," << escapeCSV(d->getEmail()) << ","
+                    << escapeCSV(d->getLicenseNumber()) << "," << escapeCSV(d->getCurrentLocation()) << ","
+                    << escapeCSV(d->getAssignedCabID()) << "," << (d->getAvailability() ? "1" : "0") << ","
+                    << d->getTotalEarnings() << "," << d->getRating() << "\n";
         }
         drvFile.close();
     }
 
     // Save Cabs
     std::ofstream cabFile("cabs.csv");
-    if (cabFile.is_open()) {
+    if (cabFile.is_open() && cabFile.good()) {
         for (const auto& cb : cabs) {
-            cabFile << cb->getCabType() << "," << cb->getCabID() << "," << cb->getModel() << ","
-                    << cb->getPlateNumber() << "," << (cb->getIsBooked() ? "1" : "0") << "\n";
+            cabFile << escapeCSV(cb->getCabType()) << "," << escapeCSV(cb->getCabID()) << ","
+                    << escapeCSV(cb->getModel()) << "," << escapeCSV(cb->getPlateNumber()) << ","
+                    << (cb->getIsBooked() ? "1" : "0") << "\n";
         }
         cabFile.close();
     }
 
     // Save Trips
     std::ofstream tripFile("trips.csv");
-    if (tripFile.is_open()) {
+    if (tripFile.is_open() && tripFile.good()) {
         for (const auto& t : trips) {
-            tripFile << t.getTripID() << "," << t.getCustomerID() << "," << t.getCustomerName() << ","
-                     << t.getDriverID() << "," << t.getDriverName() << "," << t.getCabType() << ","
-                     << t.getCabPlate() << "," << t.getPickupLocation() << "," << t.getDropLocation() << ","
-                     << t.getDistanceKm() << "," << t.getFare() << "," << static_cast<int>(t.getStatus()) << ","
-                     << t.getTimestamp() << "\n";
+            tripFile << escapeCSV(t.getTripID()) << "," << escapeCSV(t.getCustomerID()) << ","
+                     << escapeCSV(t.getCustomerName()) << "," << escapeCSV(t.getDriverID()) << ","
+                     << escapeCSV(t.getDriverName()) << "," << escapeCSV(t.getCabType()) << ","
+                     << escapeCSV(t.getCabPlate()) << "," << escapeCSV(t.getPickupLocation()) << ","
+                     << escapeCSV(t.getDropLocation()) << "," << t.getDistanceKm() << ","
+                     << t.getFare() << "," << static_cast<int>(t.getStatus()) << ","
+                     << escapeCSV(t.getTimestamp()) << "\n";
         }
         tripFile.close();
     }
@@ -145,12 +187,12 @@ void BookingManager::loadData() {
         std::string line;
         while (std::getline(custFile, line)) {
             if (line.empty()) continue;
-            std::stringstream ss(line);
-            std::string id, name, phone, email, walletStr, ratingStr;
-            if (std::getline(ss, id, ',') && std::getline(ss, name, ',') &&
-                std::getline(ss, phone, ',') && std::getline(ss, email, ',') &&
-                std::getline(ss, walletStr, ',') && std::getline(ss, ratingStr, ',')) {
-                customers.push_back(std::make_shared<Customer>(id, name, phone, email, std::stod(walletStr), std::stod(ratingStr)));
+            auto cols = parseCSVRow(line);
+            if (cols.size() >= 6) {
+                try {
+                    customers.push_back(std::make_shared<Customer>(
+                        cols[0], cols[1], cols[2], cols[3], std::stod(cols[4]), std::stod(cols[5])));
+                } catch (...) { continue; }
             }
         }
         custFile.close();
@@ -163,14 +205,13 @@ void BookingManager::loadData() {
         std::string line;
         while (std::getline(cabFile, line)) {
             if (line.empty()) continue;
-            std::stringstream ss(line);
-            std::string type, id, model, plate, bookedStr;
-            if (std::getline(ss, type, ',') && std::getline(ss, id, ',') &&
-                std::getline(ss, model, ',') && std::getline(ss, plate, ',') &&
-                std::getline(ss, bookedStr, ',')) {
-                auto cab = CabFactory::createCabFromString(type, id, model, plate);
-                cab->setIsBooked(bookedStr == "1");
-                cabs.push_back(cab);
+            auto cols = parseCSVRow(line);
+            if (cols.size() >= 5) {
+                try {
+                    auto cab = CabFactory::createCabFromString(cols[0], cols[1], cols[2], cols[3]);
+                    cab->setIsBooked(cols[4] == "1");
+                    cabs.push_back(cab);
+                } catch (...) { continue; }
             }
         }
         cabFile.close();
@@ -183,17 +224,25 @@ void BookingManager::loadData() {
         std::string line;
         while (std::getline(drvFile, line)) {
             if (line.empty()) continue;
-            std::stringstream ss(line);
-            std::string id, name, phone, email, license, loc, cabId, availStr, earnStr, ratingStr;
-            if (std::getline(ss, id, ',') && std::getline(ss, name, ',') &&
-                std::getline(ss, phone, ',') && std::getline(ss, email, ',') &&
-                std::getline(ss, license, ',') && std::getline(ss, loc, ',') &&
-                std::getline(ss, cabId, ',') && std::getline(ss, availStr, ',') &&
-                std::getline(ss, earnStr, ',') && std::getline(ss, ratingStr, ',')) {
-                auto driver = std::make_shared<Driver>(id, name, phone, email, license, loc, cabId, std::stod(ratingStr));
-                driver->setAvailability(availStr == "1");
-                driver->addEarnings(std::stod(earnStr));
-                drivers.push_back(driver);
+            auto cols = parseCSVRow(line);
+            if (cols.size() >= 10) {
+                try {
+                    std::shared_ptr<Driver> driver;
+                    if (cols[0] == "DRV401" || cols[4].find("VIP") != std::string::npos) {
+                        driver = std::make_shared<PremiumFleetDriver>(
+                            cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], std::stod(cols[9]));
+                    } else {
+                        driver = std::make_shared<Driver>(
+                            cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6], std::stod(cols[9]));
+                    }
+                    driver->setAvailability(cols[7] == "1");
+                    double earned = std::stod(cols[8]);
+                    if (earned > 0.0) {
+                        // Restore raw earnings directly without re-applying VIP multiplier
+                        driver->Driver::addEarnings(earned);
+                    }
+                    drivers.push_back(driver);
+                } catch (...) { continue; }
             }
         }
         drvFile.close();
@@ -206,18 +255,14 @@ void BookingManager::loadData() {
         std::string line;
         while (std::getline(tripFile, line)) {
             if (line.empty()) continue;
-            std::stringstream ss(line);
-            std::string tripId, custId, custName, drvId, drvName, cabType, plate, pickup, drop, distStr, fareStr, statusStr, timeStr;
-            if (std::getline(ss, tripId, ',') && std::getline(ss, custId, ',') &&
-                std::getline(ss, custName, ',') && std::getline(ss, drvId, ',') &&
-                std::getline(ss, drvName, ',') && std::getline(ss, cabType, ',') &&
-                std::getline(ss, plate, ',') && std::getline(ss, pickup, ',') &&
-                std::getline(ss, drop, ',') && std::getline(ss, distStr, ',') &&
-                std::getline(ss, fareStr, ',') && std::getline(ss, statusStr, ',') &&
-                std::getline(ss, timeStr, ',')) {
-                Trip t(tripId, custId, custName, drvId, drvName, cabType, plate, pickup, drop,
-                       std::stod(distStr), std::stod(fareStr), static_cast<TripStatus>(std::stoi(statusStr)), timeStr);
-                trips.push_back(t);
+            auto cols = parseCSVRow(line);
+            if (cols.size() >= 13) {
+                try {
+                    Trip t(cols[0], cols[1], cols[2], cols[3], cols[4], cols[5], cols[6],
+                           cols[7], cols[8], std::stod(cols[9]), std::stod(cols[10]),
+                           static_cast<TripStatus>(std::stoi(cols[11])), cols[12]);
+                    trips.push_back(t);
+                } catch (...) { continue; }
             }
         }
         tripFile.close();
@@ -426,6 +471,7 @@ Trip BookingManager::bookRide(const std::string& customerID, const std::string& 
     driver->setCurrentLocation(destination);
 
     auditLedger.appendRecord("BOOKING", tripID, customer->getId(), totalFare, multiplier);
+    liveTelemetryBuffer.push("BOOKED " + tripID + " (" + cab->getCabType() + ", Surge " + std::to_string(multiplier) + "x)");
 
     saveData();
     return trip;
@@ -451,6 +497,7 @@ double BookingManager::cancelRide(const std::string& tripID) {
                 if (cab) cab->setIsBooked(false);
             }
             auditLedger.appendRecord("CANCEL", tripID, t.getCustomerID(), refundAmount, t.getSurgeMultiplier());
+            liveTelemetryBuffer.push("CANCELLED " + tripID + " (Refunded Rs " + std::to_string(static_cast<int>(refundAmount)) + ")");
             saveData();
             return refundAmount;
         }
@@ -466,6 +513,7 @@ void BookingManager::triggerDriverSOS(const std::string& driverID, const std::st
     }
     drv->triggerSOS(reason);
     auditLedger.appendRecord("SOS_ALERT", driverID, drv->getAssignedCabID(), 0.0, 1.0);
+    liveTelemetryBuffer.push("SOS TRIGGERED by " + driverID + ": " + reason);
     saveData();
 }
 
@@ -475,6 +523,89 @@ const AuditLedger& BookingManager::getAuditLedger() const {
 
 void BookingManager::logWalletRecharge(const std::string& customerID, double amount) {
     auditLedger.appendRecord("RECHARGE", customerID, customerID, amount, 1.0);
+    liveTelemetryBuffer.push("WALLET RECHARGE " + customerID + ": +Rs " + std::to_string(static_cast<int>(amount)));
+}
+
+double BookingManager::getAverageCustomerRating() const {
+    return calculateAverageRating(customers);
+}
+
+double BookingManager::getAverageDriverRating() const {
+    return calculateAverageRating(drivers);
+}
+
+std::vector<std::string> BookingManager::getLiveTelemetryLogs() const {
+    return liveTelemetryBuffer.getRecentItems();
+}
+
+void BookingManager::runOOPDiagnostics() const {
+    std::cout << "\n============================================================\n";
+    std::cout << "   CAB EXPRESS INDIA - OOP SYLLABUS (UNIT 2-6) DIAGNOSTICS  \n";
+    std::cout << "============================================================\n";
+
+    // Unit 2: Static Members, new/delete, Friend Function, this chaining
+    std::cout << "[Unit 2] Static Counters -> Users Created: " << Person::getTotalUsersCreated()
+              << " | Cabs Created: " << Cab::getTotalCabsCreated()
+              << " | Security Passes: " << RideSecurityPass::getTotalPassesIssued() << "\n";
+    std::cout << "[Unit 2] Global System Revenue (Static): Rs " << totalSystemRevenue << "\n";
+
+    // Dynamic memory allocation (new) and explicit recovery (delete)
+    RideSecurityPass* dynPass = new RideSecurityPass("DIAG-999", 4321);
+    std::cout << "[Unit 2 & 3] Dynamic 'new' Object: " << *dynPass << "\n";
+
+    // Unit 3: Copy Constructor (Deep Copy)
+    RideSecurityPass copiedPass(*dynPass);
+    std::cout << "[Unit 3] Deep Copied Object: " << copiedPass
+              << " (Friend Verify PIN 4321: " << (verifySecurityPass(copiedPass, 4321) ? "PASS" : "FAIL") << ")\n";
+    delete dynPass; // Explicit memory recovery (Unit 2)
+
+    // Unit 4: Multiple & Multilevel Inheritance + Operator Overloading
+    if (!drivers.empty()) {
+        ITelemetryBeacon* beaconPtr = drivers.back().get(); // Multiple Inheritance interface pointer
+        std::cout << "[Unit 4] Multiple Inheritance (ITelemetryBeacon): " << beaconPtr->getTelemetrySummary() << "\n";
+    }
+    if (!customers.empty()) {
+        auditCustomerAccount(*customers.front()); // Friend Function
+    }
+    if (trips.size() >= 2) {
+        double combinedFare = trips[0] + trips[1]; // Operator+ overloading
+        std::cout << "[Unit 4] Operator+ on Two Trips: Rs " << combinedFare << "\n";
+    }
+
+    // Unit 5: File Handling (Binary Streams, seekg/tellg, Error Flags)
+    std::cout << "[Unit 5] AuditLedger Stream Status: " << auditLedger.verifyStreamIntegrity() << "\n";
+
+    // Unit 6: Generics (Templates) & Nested try-catch with Multiple Catch Clauses
+    std::cout << "[Unit 6] Template Average Rating -> Customers: " << getAverageCustomerRating()
+              << " | Drivers: " << getAverageDriverRating() << "\n";
+
+    EntityRegistry<Customer> registry;
+    for (const auto& c : customers) registry.add(c);
+    std::cout << "[Unit 6] EntityRegistry<Customer> Count: " << registry.count() << "\n";
+
+    // Nested Try-Catch + Multiple Catch Clauses + catch(...)
+    try {
+        try {
+            if (customers.empty()) {
+                throw InvalidInputException("Diagnostics", "No customers in registry");
+            }
+            if (registry.count() > 0) {
+                std::cout << "[Unit 6] Subscript Operator[0]: " << *registry[0] << "\n";
+            }
+        } catch (const InvalidInputException& innerEx) {
+            std::cout << "[Unit 6] Inner Catch Handled: " << innerEx.what() << "\n";
+            throw; // Rethrow to outer handler
+        }
+    } catch (const InsufficientBalanceException& e) {
+        std::cout << "[Unit 6] Outer Catch (Balance): " << e.what() << "\n";
+    } catch (const CabBookingException& e) {
+        std::cout << "[Unit 6] Outer Catch (CabBooking): " << e.what() << "\n";
+    } catch (const std::exception& e) {
+        std::cout << "[Unit 6] Outer Catch (std::exception): " << e.what() << "\n";
+    } catch (...) {
+        std::cout << "[Unit 6] Outer Catch-All (...): Unknown exception safely trapped.\n";
+    }
+    std::cout << "============================================================\n";
 }
 
 std::vector<Trip> BookingManager::getCustomerTripHistory(const std::string& customerID) const {
