@@ -1577,6 +1577,7 @@ async function renderCustomerWalletSection() {
                 <span style="font-size: 1rem; font-weight: 700; color: ${t.status === 3 ? 'var(--text-muted)' : 'var(--danger-red)'};">
                     ${t.status === 3 ? 'Refunded' : `- ₹${t.fare.toFixed(2)}`}
                 </span>
+                <button onclick="openFormalCppReceipt('${t.tripId}', false)" class="btn btn-sm btn-primary" style="padding: 0.25rem 0.55rem; font-size: 0.72rem;" title="Generate C++ GST Tax Invoice"><i class="fa-solid fa-file-invoice"></i> Receipt</button>
                 ${t.status !== 3 ? `<button onclick="cancelTripFromHistory('${t.tripId}')" class="btn btn-sm btn-danger" style="padding: 0.25rem 0.55rem; font-size: 0.72rem;"><i class="fa-solid fa-ban"></i> Cancel</button>` : ''}
             </div>
         </div>
@@ -1644,6 +1645,8 @@ async function refreshOOPTelemetry() {
 
     const elBin = document.getElementById('oopBinaryLedgerStats');
     if (elBin && bin) elBin.innerText = `${bin.fileSizeBytes} bytes (${bin.totalRecords} records)`;
+
+    refreshFleetAnalytics();
 }
 
 // --- DEDICATED DRIVER PORTAL (100% C++ HANDLED & LIVE SYNCED) ---
@@ -2038,3 +2041,182 @@ async function exportCSVFiles() {
 function resetSystemData() {
     showToast("System CSVs are safely persisted on C++ backend. Delete *.csv and restart CabWebServer.exe to factory reset.", "info");
 }
+
+// ============================================================================
+// NEW FEATURE 1: FORMAL C++ TAX INVOICE & RECEIPT GENERATOR (Units 4 & 5)
+// ============================================================================
+let activeReceiptTripId = null;
+let activeReceiptCorporate = false;
+let activeReceiptPlainText = '';
+
+async function openFormalCppReceipt(tripId, isCorporate = false) {
+    activeReceiptTripId = tripId;
+    activeReceiptCorporate = isCorporate;
+
+    const res = await callCppBackend({
+        action: 'generate_receipt',
+        trip_id: tripId,
+        corporate: isCorporate ? '1' : '0'
+    });
+
+    if (res.status !== 'success') {
+        showToast(res.message || 'Could not generate C++ receipt.', 'danger');
+        return;
+    }
+
+    activeReceiptPlainText = res.formattedText || '';
+    const modal = document.getElementById('receiptModal');
+    const body = document.getElementById('receiptBody');
+    const ratingBox = document.getElementById('receiptRatingBox');
+    if (ratingBox) ratingBox.classList.add('hidden');
+
+    body.innerHTML = `
+        <div style="display:flex; justify-content:space-between; margin-bottom:0.5rem; font-size:0.82rem; color:var(--text-muted);">
+            <span>Invoice: <strong class="text-cyan">${res.invoiceNumber}</strong></span>
+            <span>Mode: <strong>${isCorporate ? 'Corporate GSTIN' : 'Standard Tax Invoice'}</strong></span>
+        </div>
+        <pre style="background:rgba(15,23,42,0.85); color:#e2e8f0; padding:0.9rem; border-radius:10px; font-family:'JetBrains Mono', monospace; font-size:0.74rem; line-height:1.45; overflow-x:auto; border:1px solid rgba(255,255,255,0.1); white-space:pre;">${activeReceiptPlainText.replace(/</g, '&lt;')}</pre>
+        <div style="display:flex; justify-content:space-between; margin-top:0.6rem; font-size:0.78rem; color:var(--text-muted);">
+            <span>Base: ₹${res.baseCharge.toFixed(2)} | Platform: ₹${res.platformFee.toFixed(2)}</span>
+            <span>CGST+SGST (5%): ₹${(res.cgst + res.sgst).toFixed(2)}</span>
+        </div>
+    `;
+
+    const btnCorp = document.getElementById('btnToggleCorpInvoice');
+    if (btnCorp) {
+        btnCorp.innerHTML = isCorporate
+            ? '<i class="fa-solid fa-user"></i> Standard Invoice'
+            : '<i class="fa-solid fa-building"></i> GST Corporate';
+    }
+
+    modal.classList.remove('hidden');
+    logAudit('wallet', `Generated C++ ${isCorporate ? 'Corporate GST' : 'Standard'} Invoice ${res.invoiceNumber} (Total Invoices: ${res.totalInvoicesGenerated}).`);
+}
+
+function toggleCorporateReceiptMode() {
+    if (!activeReceiptTripId) {
+        showToast('Open a trip receipt from Wallet History first to toggle Corporate GST.', 'info');
+        return;
+    }
+    openFormalCppReceipt(activeReceiptTripId, !activeReceiptCorporate);
+}
+
+function downloadCurrentReceiptTxt() {
+    if (!activeReceiptPlainText) {
+        const bodyText = document.getElementById('receiptBody')?.innerText || '';
+        if (!bodyText) return;
+        activeReceiptPlainText = bodyText;
+    }
+    const blob = new Blob([activeReceiptPlainText], { type: 'text/plain;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `CabExpress_Invoice_${activeReceiptTripId || 'Trip'}.txt`;
+    link.click();
+    showToast('Official C++ Invoice downloaded as .TXT!', 'success');
+}
+
+// ============================================================================
+// NEW FEATURE 2: EXTRA ANALYTICS ENGINE (Unit 6 MetricAggregator<T>)
+// ============================================================================
+async function refreshFleetAnalytics() {
+    const res = await callCppBackend({ action: 'get_fleet_analytics' });
+    if (res.status !== 'success') return;
+
+    const setEl = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.innerText = val;
+    };
+
+    setEl('anCompletionRate', `${res.completionRatePct.toFixed(1)}% (${res.completedTrips}/${res.totalTrips})`);
+    setEl('anUtilization', `${res.fleetUtilizationPct.toFixed(1)}% (${res.busyCabs}/${res.totalCabs} busy)`);
+    setEl('anAvgFare', `₹${res.averageFare.toFixed(2)}`);
+    setEl('anFareStdDev', `₹${res.fareStdDev.toFixed(2)}`);
+    setEl('anMaxFare', `₹${res.maxFare.toFixed(2)}`);
+    setEl('anTopDriver', `${res.topDriverName} (₹${res.topDriverEarnings.toFixed(0)})`);
+
+    const catEl = document.getElementById('fleetCategoryBreakdown');
+    if (catEl && Array.isArray(res.categories)) {
+        if (res.categories.length === 0) {
+            catEl.innerHTML = '<span>No completed trips recorded yet for category breakdown.</span>';
+        } else {
+            catEl.innerHTML = `<strong>Category Revenue Breakdown (STL &amp; Lambda Aggregated):</strong><div style="display:flex; flex-wrap:wrap; gap:0.65rem; margin-top:0.5rem;">` +
+                res.categories.map(c =>
+                    `<span class="pill-badge cyan">${c.category}: ${c.trips} trips • ₹${c.revenue.toFixed(2)} • ${c.distance.toFixed(1)} km</span>`
+                ).join('') + `</div>`;
+        }
+    }
+}
+
+// ============================================================================
+// NEW FEATURE 3: VOICE NAVIGATION SIMULATOR (Unit 4 Polymorphism + Web Speech)
+// ============================================================================
+let voiceNavTimerIds = [];
+let isVoiceNavRunning = false;
+
+function stopVoiceNavSimulation() {
+    voiceNavTimerIds.forEach(id => clearTimeout(id));
+    voiceNavTimerIds = [];
+    isVoiceNavRunning = false;
+    if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+    }
+    const btn = document.getElementById('btnVoiceNavSim');
+    if (btn) {
+        btn.classList.remove('active');
+        btn.innerHTML = '<i class="fa-solid fa-volume-high"></i> Voice Nav';
+    }
+}
+
+async function startVoiceNavSimulation() {
+    if (isVoiceNavRunning) {
+        stopVoiceNavSimulation();
+        showToast('Voice Navigation Simulation stopped.', 'info');
+        return;
+    }
+
+    const pickup = document.getElementById('pickupSearchInput')?.value?.trim() || 'VIT Pune (Bibwewadi Campus)';
+    const drop = document.getElementById('dropSearchInput')?.value?.trim() || 'Pune Railway Station';
+    const distKm = (typeof currentEstimatedDistanceKm !== 'undefined' && currentEstimatedDistanceKm > 0) ? currentEstimatedDistanceKm : 8.5;
+
+    const res = await callCppBackend({
+        action: 'get_voice_maneuvers',
+        pickup: pickup,
+        drop: drop,
+        distance_km: distKm.toString(),
+        route_tag: 'FASTEST'
+    });
+
+    if (res.status !== 'success' || !Array.isArray(res.maneuvers) || res.maneuvers.length === 0) {
+        showToast(res.message || 'Voice navigation sequence unavailable.', 'danger');
+        return;
+    }
+
+    isVoiceNavRunning = true;
+    const btn = document.getElementById('btnVoiceNavSim');
+    if (btn) {
+        btn.classList.add('active');
+        btn.innerHTML = '<i class="fa-solid fa-stop"></i> Stop Voice';
+    }
+
+    logAudit('ride', `Voice Navigation Engine synthesized ${res.maneuvers.length} polymorphic C++ maneuvers (${pickup} -> ${drop}).`);
+
+    res.maneuvers.forEach((m, idx) => {
+        const timerId = setTimeout(() => {
+            if (!isVoiceNavRunning) return;
+            showToast(`${m.icon} ${m.spokenPrompt}`, idx === res.maneuvers.length - 1 ? 'success' : 'info');
+
+            if ('speechSynthesis' in window) {
+                const utter = new SpeechSynthesisUtterance(m.spokenPrompt);
+                utter.lang = 'en-IN';
+                utter.rate = 1.03;
+                window.speechSynthesis.speak(utter);
+            }
+
+            if (idx === res.maneuvers.length - 1) {
+                setTimeout(() => stopVoiceNavSimulation(), 3500);
+            }
+        }, idx * 4200);
+        voiceNavTimerIds.push(timerId);
+    });
+}
+

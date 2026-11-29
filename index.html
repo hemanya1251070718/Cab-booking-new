@@ -386,6 +386,9 @@
                                 <i class="fa-solid fa-map-location-dot"></i> Live Navigation & Multi-Route Map
                             </div>
                             <div class="map-controls-bar">
+                                <button type="button" id="btnVoiceNavSim" class="map-ctrl-btn" onclick="startVoiceNavSimulation()" title="Simulate Turn-by-Turn Voice Navigation">
+                                    <i class="fa-solid fa-volume-high"></i> Voice Nav
+                                </button>
                                 <button type="button" id="btnToggleTraffic" class="map-ctrl-btn active" onclick="toggleTrafficLayer()" title="Toggle Live Traffic">
                                     <i class="fa-solid fa-traffic-light"></i> Traffic
                                 </button>
@@ -690,6 +693,27 @@
                                 </div>
                             </div>
                         </div>
+
+                        <!-- EXTRA ANALYTICS: C++ MetricAggregator<T> Template Engine -->
+                        <div class="glass-card inner-panel" style="margin-top: 1.5rem;" id="fleetAnalyticsPanel">
+                            <div class="panel-header">
+                                <h3><i class="fa-solid fa-chart-line"></i> C++ Template Analytics Engine (MetricAggregator&lt;T&gt;)</h3>
+                                <button type="button" class="btn btn-sm btn-primary" onclick="refreshFleetAnalytics()">
+                                    <i class="fa-solid fa-rotate"></i> Refresh Analytics
+                                </button>
+                            </div>
+                            <div id="fleetAnalyticsGrid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.85rem; margin-top: 1rem;">
+                                <div class="telemetry-card"><span class="telemetry-label">Completion Rate</span><strong id="anCompletionRate">-</strong></div>
+                                <div class="telemetry-card"><span class="telemetry-label">Fleet Utilization</span><strong id="anUtilization">-</strong></div>
+                                <div class="telemetry-card"><span class="telemetry-label">Average Fare</span><strong id="anAvgFare">-</strong></div>
+                                <div class="telemetry-card"><span class="telemetry-label">Fare Std Dev (&sigma;)</span><strong id="anFareStdDev">-</strong></div>
+                                <div class="telemetry-card"><span class="telemetry-label">Max Single Fare</span><strong id="anMaxFare">-</strong></div>
+                                <div class="telemetry-card"><span class="telemetry-label">Top Earner</span><strong id="anTopDriver">-</strong></div>
+                            </div>
+                            <div id="fleetCategoryBreakdown" style="margin-top: 1rem; font-size: 0.85rem; color: var(--text-muted);">
+                                <!-- Category breakdown populated by FleetAnalyticsEngine -->
+                            </div>
+                        </div>
                     </div>
 
                     <!-- ADMIN SUB-TAB 2: CUSTOMERS ROSTER -->
@@ -811,9 +835,15 @@
                     <button type="button" class="star-btn" onclick="submitDriverRating(5)">★</button>
                 </div>
             </div>
-            <div class="receipt-footer">
-                <button id="btnCloseReceipt" class="btn btn-primary btn-block">
-                    <i class="fa-solid fa-check"></i> Close Receipt
+            <div class="receipt-footer" style="display:flex; gap:0.65rem; flex-wrap:wrap;">
+                <button type="button" id="btnToggleCorpInvoice" class="btn btn-outline" style="flex:1;" onclick="toggleCorporateReceiptMode()">
+                    <i class="fa-solid fa-building"></i> GST Corporate
+                </button>
+                <button type="button" id="btnDownloadTxtReceipt" class="btn btn-success" style="flex:1;" onclick="downloadCurrentReceiptTxt()">
+                    <i class="fa-solid fa-file-arrow-down"></i> Download .TXT
+                </button>
+                <button id="btnCloseReceipt" class="btn btn-primary" style="flex:1;">
+                    <i class="fa-solid fa-check"></i> Close
                 </button>
             </div>
         </div>
@@ -822,6 +852,6 @@
     <!-- Leaflet JS for Interactive Maps -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <!-- App Logic Script -->
-    <script src="app.js?v=9"></script>
+    <script src="app.js?v=10"></script>
 </body>
 </html>

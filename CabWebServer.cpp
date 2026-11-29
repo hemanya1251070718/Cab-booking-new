@@ -13,6 +13,9 @@
 
 #include "BookingManager.h"
 #include "Exceptions.h"
+#include "TaxInvoice.h"
+#include "FleetAnalytics.h"
+#include "VoiceNavigationEngine.h"
 
 // ============================================================================
 // CAB EXPRESS INDIA - 100% PURE C++ HTTP WEB SERVER BACKEND
@@ -559,6 +562,114 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
                  << "\"surgeMultiplier\":" << std::fixed << std::setprecision(2) << manager->getCurrentSurgeMultiplier(false)
                  << "}";
             return json.str();
+        }
+
+        // 7F. GENERATE TAX INVOICE & RECEIPT (Unit 4 IPrintable + Unit 5 ostream/iomanip)
+        if (action == "generate_receipt") {
+            std::string tripId = params.count("trip_id") ? params.at("trip_id") : "";
+            bool isCorporate = (params.count("corporate") && params.at("corporate") == "1");
+            const Trip* tripPtr = manager->findTripByID(tripId);
+            if (!tripPtr) {
+                return "{\"status\":\"error\",\"message\":\"Trip not found for receipt generation.\"}";
+            }
+
+            std::unique_ptr<StandardTaxInvoice> inv;
+            if (isCorporate) {
+                inv.reset(new CorporateGSTInvoice(*tripPtr));
+            } else {
+                inv.reset(new StandardTaxInvoice(*tripPtr));
+            }
+            inv->exportToTextFile(".");
+
+            json << "{\"status\":\"success\","
+                 << "\"invoiceNumber\":\"" << escapeJSON(inv->getInvoiceNumber()) << "\","
+                 << "\"tripId\":\"" << escapeJSON(tripPtr->getTripID()) << "\","
+                 << "\"baseCharge\":" << std::fixed << std::setprecision(2) << inv->getBaseCharge() << ","
+                 << "\"platformFee\":" << std::fixed << std::setprecision(2) << inv->getPlatformFee() << ","
+                 << "\"cgst\":" << std::fixed << std::setprecision(2) << inv->getCgstAmount() << ","
+                 << "\"sgst\":" << std::fixed << std::setprecision(2) << inv->getSgstAmount() << ","
+                 << "\"netTotal\":" << std::fixed << std::setprecision(2) << inv->getNetPayable() << ","
+                 << "\"totalInvoicesGenerated\":" << StandardTaxInvoice::getTotalInvoicesGenerated() << ","
+                 << "\"formattedText\":\"" << escapeJSON(inv->generateFormattedReceipt()) << "\""
+                 << "}";
+            return json.str();
+        }
+
+        // 7G. EXTRA ANALYTICS ENGINE (Unit 6 MetricAggregator<T> Template & STL Algorithms)
+        if (action == "get_fleet_analytics") {
+            FleetAnalyticsSnapshot snap = FleetAnalyticsEngine::computeSnapshot(
+                manager->getAllTrips(), manager->getAllDrivers(), manager->getAllCabs());
+
+            json << "{\"status\":\"success\","
+                 << "\"totalTrips\":" << snap.totalTrips << ","
+                 << "\"completedTrips\":" << snap.completedTrips << ","
+                 << "\"cancelledTrips\":" << snap.cancelledTrips << ","
+                 << "\"activeTrips\":" << snap.activeTrips << ","
+                 << "\"completionRatePct\":" << std::fixed << std::setprecision(1) << snap.completionRatePct << ","
+                 << "\"totalRevenue\":" << std::fixed << std::setprecision(2) << snap.totalRevenue << ","
+                 << "\"averageFare\":" << std::fixed << std::setprecision(2) << snap.averageFare << ","
+                 << "\"maxFare\":" << std::fixed << std::setprecision(2) << snap.maxFare << ","
+                 << "\"fareStdDev\":" << std::fixed << std::setprecision(2) << snap.fareStdDev << ","
+                 << "\"totalDistanceKm\":" << std::fixed << std::setprecision(2) << snap.totalDistanceKm << ","
+                 << "\"averageDistanceKm\":" << std::fixed << std::setprecision(2) << snap.averageDistanceKm << ","
+                 << "\"totalCabs\":" << snap.totalCabs << ","
+                 << "\"busyCabs\":" << snap.busyCabs << ","
+                 << "\"fleetUtilizationPct\":" << std::fixed << std::setprecision(1) << snap.fleetUtilizationPct << ","
+                 << "\"topDriverName\":\"" << escapeJSON(snap.topDriverName) << "\","
+                 << "\"topDriverEarnings\":" << std::fixed << std::setprecision(2) << snap.topDriverEarnings << ","
+                 << "\"categories\":[";
+            bool firstCat = true;
+            for (const auto& kv : snap.categoryBreakdown) {
+                if (!firstCat) json << ",";
+                firstCat = false;
+                json << "{"
+                     << "\"category\":\"" << escapeJSON(kv.first) << "\","
+                     << "\"trips\":" << kv.second.tripCount << ","
+                     << "\"revenue\":" << std::fixed << std::setprecision(2) << kv.second.totalRevenue << ","
+                     << "\"distance\":" << std::fixed << std::setprecision(2) << kv.second.totalDistance
+                     << "}";
+            }
+            json << "]}";
+            return json.str();
+        }
+
+        // 7H. VOICE NAVIGATION MANEUVER SYNTHESIZER (Unit 4 Polymorphism + Unit 6 Exception Handling)
+        if (action == "get_voice_maneuvers") {
+            std::string pickup = params.count("pickup") ? params.at("pickup") : "";
+            std::string drop = params.count("drop") ? params.at("drop") : "";
+            std::string routeTag = params.count("route_tag") ? params.at("route_tag") : "FASTEST";
+            double distKm = 0.0;
+            if (params.count("distance_km") && !params.at("distance_km").empty()) {
+                try { distKm = std::stod(params.at("distance_km")); } catch (...) { distKm = 5.0; }
+            }
+            if ((pickup.empty() || drop.empty()) && params.count("trip_id")) {
+                const Trip* t = manager->findTripByID(params.at("trip_id"));
+                if (t) {
+                    pickup = t->getPickupLocation();
+                    drop = t->getDropLocation();
+                    distKm = t->getDistanceKm();
+                }
+            }
+
+            try {
+                auto seq = VoiceNavigationEngine::buildManeuverSequence(pickup, drop, distKm, routeTag);
+                json << "{\"status\":\"success\",\"maneuvers\":[";
+                for (size_t i = 0; i < seq.size(); ++i) {
+                    if (i > 0) json << ",";
+                    json << "{"
+                         << "\"type\":\"" << escapeJSON(seq[i]->getManeuverType()) << "\","
+                         << "\"icon\":\"" << escapeJSON(seq[i]->getIcon()) << "\","
+                         << "\"road\":\"" << escapeJSON(seq[i]->getRoadName()) << "\","
+                         << "\"distanceMeters\":" << std::fixed << std::setprecision(0) << seq[i]->getDistanceMeters() << ","
+                         << "\"spokenPrompt\":\"" << escapeJSON(seq[i]->getSpokenPrompt()) << "\""
+                         << "}";
+                }
+                json << "]}";
+                return json.str();
+            } catch (const NavigationRouteException& ex) {
+                json << "{\"status\":\"error\",\"message\":\"" << escapeJSON(ex.what()) << "\"}";
+                return json.str();
+            }
         }
 
         // 8. TOGGLE DRIVER STATUS
