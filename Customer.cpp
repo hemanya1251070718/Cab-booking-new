@@ -3,11 +3,25 @@
 #include <iostream>
 #include <iomanip>
 
+Customer::Customer()
+    : Person(), walletBalance(0.0), rating(5.0) {}
+
 Customer::Customer(std::string pId, std::string pName, std::string pPhone, std::string pEmail, double initialWallet, double pRating)
     : Person(pId, pName, pPhone, pEmail), walletBalance(initialWallet), rating(pRating) {
     if (initialWallet < 0.0) {
         throw InvalidInputException("Wallet", "Initial wallet balance cannot be negative.");
     }
+}
+
+Customer::Customer(const Customer& other)
+    : Person(other.id, other.name, other.phone, other.email, other.password),
+      walletBalance(other.walletBalance), rating(other.rating),
+      tripHistoryIDs(other.tripHistoryIDs) {}
+
+Customer& Customer::updateContact(const std::string& newPhone, const std::string& newEmail) {
+    this->setPhone(newPhone);
+    this->setEmail(newEmail);
+    return *this; // Explicit 'this' pointer return for method chaining
 }
 
 void Customer::displayProfile() const {
@@ -71,4 +85,26 @@ void Customer::addTripToHistory(const std::string& tripID) {
 
 const std::vector<std::string>& Customer::getTripHistoryIDs() const {
     return tripHistoryIDs;
+}
+
+// Operator Overloading: customer + bonusAmount adds funds to wallet
+Customer& Customer::operator+(double bonusAmount) {
+    this->addWalletBalance(bonusAmount);
+    return *this;
+}
+
+// Friend Function: Direct access to private wallet & rating fields for Admin Audit
+void auditCustomerAccount(const Customer& customer) {
+    std::cout << "[FRIEND AUDIT] Customer=" << customer.id
+              << " | Name=" << customer.name
+              << " | Wallet=Rs " << std::fixed << std::setprecision(2) << customer.walletBalance
+              << " | Rides=" << customer.tripHistoryIDs.size() << "\n";
+}
+
+// Friend Operator<<: Stream output
+std::ostream& operator<<(std::ostream& os, const Customer& customer) {
+    os << "[Customer: " << customer.id << " | " << customer.name
+       << " | Wallet: Rs " << std::fixed << std::setprecision(2) << customer.walletBalance
+       << " | Rating: " << std::fixed << std::setprecision(1) << customer.rating << "]";
+    return os;
 }

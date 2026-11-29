@@ -43,4 +43,18 @@ public:
         : CabBookingException("Invalid input for [" + field + "]: " + reason) {}
 };
 
+// Exception for illegal ride lifecycle state transitions
+class InvalidStateTransitionException : public CabBookingException {
+public:
+    explicit InvalidStateTransitionException(const std::string& fromState, const std::string& toState)
+        : CabBookingException("Illegal ride state transition from [" + fromState + "] to [" + toState + "]") {}
+};
+
+// Exception for File I/O & stream errors (Unit 5 & 6)
+class FileIOException : public CabBookingException {
+public:
+    explicit FileIOException(const std::string& filename, const std::string& reason)
+        : CabBookingException("File I/O Error on [" + filename + "]: " + reason) {}
+};
+
 #endif // EXCEPTIONS_H

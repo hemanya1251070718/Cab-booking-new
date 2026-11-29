@@ -2,11 +2,18 @@
 #include "Exceptions.h"
 #include <iostream>
 #include <iomanip>
+#include <sstream>
+
+Driver::Driver()
+    : Person(), licenseNumber("UNVERIFIED"), isAvailable(false),
+      currentLocation("Unknown"), totalEarnings(0.0), rating(5.0), assignedCabID(""),
+      latitude(18.5204), longitude(73.8567), pingLatencyMs(25), sosFlag(false), sosReason("") {}
 
 Driver::Driver(std::string pId, std::string pName, std::string pPhone, std::string pEmail, 
                std::string pLicense, std::string pLocation, std::string pCabID, double pRating)
     : Person(pId, pName, pPhone, pEmail), licenseNumber(pLicense), isAvailable(true),
-      currentLocation(pLocation), totalEarnings(0.0), rating(pRating), assignedCabID(pCabID) {
+      currentLocation(pLocation), totalEarnings(0.0), rating(pRating), assignedCabID(pCabID),
+      latitude(18.5204), longitude(73.8567), pingLatencyMs(18), sosFlag(false), sosReason("") {
     if (pLicense.empty()) {
         throw InvalidInputException("License", "Driver license number cannot be empty.");
     }
@@ -60,4 +67,46 @@ void Driver::addCompletedTrip(const std::string& tripID) {
 
 const std::vector<std::string>& Driver::getCompletedTripIDs() const {
     return completedTripIDs;
+}
+
+// --- ITelemetryBeacon Implementation (Multiple Inheritance) ---
+void Driver::updateTelemetry(double lat, double lon, int pingMs) {
+    this->latitude = lat;
+    this->longitude = lon;
+    this->pingLatencyMs = pingMs;
+}
+
+std::string Driver::getTelemetrySummary() const {
+    std::ostringstream ss;
+    ss << "GPS(" << std::fixed << std::setprecision(4) << latitude << ", " << longitude
+       << ") | Ping: " << pingLatencyMs << "ms | SOS: " << (sosFlag ? "ACTIVE" : "CLEAR");
+    return ss.str();
+}
+
+void Driver::triggerSOS(const std::string& reason) {
+    this->sosFlag = true;
+    this->sosReason = reason;
+    this->isAvailable = false; // Automatically pull driver offline during SOS
+}
+
+void Driver::clearSOS() {
+    this->sosFlag = false;
+    this->sosReason = "";
+}
+
+bool Driver::isSOSActive() const {
+    return sosFlag;
+}
+
+double Driver::getLatitude() const { return latitude; }
+double Driver::getLongitude() const { return longitude; }
+int Driver::getPingLatency() const { return pingLatencyMs; }
+std::string Driver::getSOSReason() const { return sosReason; }
+
+std::ostream& operator<<(std::ostream& os, const Driver& driver) {
+    os << "[Driver: " << driver.id << " | " << driver.name
+       << " | Cab: " << (driver.assignedCabID.empty() ? "None" : driver.assignedCabID)
+       << " | " << (driver.isAvailable ? "Available" : "On Trip")
+       << " | Earnings: Rs " << std::fixed << std::setprecision(2) << driver.totalEarnings << "]";
+    return os;
 }

@@ -2,6 +2,7 @@
 #include "MiniCab.h"
 #include "SedanCab.h"
 #include "SUVCab.h"
+#include "ElectricCab.h"
 #include "Exceptions.h"
 #include <algorithm>
 
@@ -13,6 +14,8 @@ std::shared_ptr<Cab> CabFactory::createCab(CabType type, const std::string& id, 
             return std::make_shared<SedanCab>(id, model, plate);
         case CabType::SUV:
             return std::make_shared<SUVCab>(id, model, plate);
+        case CabType::EV:
+            return std::make_shared<ElectricCab>(id, model, plate);
         default:
             throw InvalidInputException("Cab Factory", "Unknown Cab Type requested.");
     }
@@ -28,6 +31,8 @@ std::shared_ptr<Cab> CabFactory::createCabFromString(const std::string& typeStr,
         return createCab(CabType::SEDAN, id, model, plate);
     } else if (t.find("suv") != std::string::npos) {
         return createCab(CabType::SUV, id, model, plate);
+    } else if (t.find("ev") != std::string::npos || t.find("electric") != std::string::npos) {
+        return createCab(CabType::EV, id, model, plate);
     }
     throw InvalidInputException("Cab Factory", "Invalid cab category string: " + typeStr);
 }

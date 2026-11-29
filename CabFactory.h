@@ -14,7 +14,8 @@
 enum class CabType {
     MINI,
     SEDAN,
-    SUV
+    SUV,
+    EV
 };
 
 class CabFactory {

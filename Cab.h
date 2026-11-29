@@ -20,6 +20,7 @@ protected:
     double ratePerKm;
     int capacity;
     bool isBooked;
+    static int totalCabsCreated;
 
 public:
     Cab(std::string pId, std::string pModel, std::string pPlate, double pBaseFare, double pRatePerKm, int pCapacity);
@@ -29,6 +30,12 @@ public:
     virtual double calculateFare(double distanceKm) const = 0;
     virtual std::string getCabType() const = 0;
     virtual void displayCabDetails() const = 0;
+
+    // --- Static Member Function (Unit 2) ---
+    static int getTotalCabsCreated();
+
+    // --- Operator Overloading (Unit 4) ---
+    bool operator==(const Cab& other) const;
 
     // --- Getters & Setters (Encapsulation) ---
     std::string getCabID() const;

@@ -1,12 +1,21 @@
 #include "Cab.h"
 #include "Exceptions.h"
 
+int Cab::totalCabsCreated = 0;
+
 Cab::Cab(std::string pId, std::string pModel, std::string pPlate, double pBaseFare, double pRatePerKm, int pCapacity)
     : cabID(pId), model(pModel), plateNumber(pPlate), baseFare(pBaseFare), 
       ratePerKm(pRatePerKm), capacity(pCapacity), isBooked(false) {
     if (pBaseFare < 0.0 || pRatePerKm < 0.0) {
         throw InvalidInputException("Cab Pricing", "Base fare and rate per km must be non-negative.");
     }
+    totalCabsCreated++;
+}
+
+int Cab::getTotalCabsCreated() { return totalCabsCreated; }
+
+bool Cab::operator==(const Cab& other) const {
+    return (this->cabID == other.cabID) || (this->plateNumber == other.plateNumber);
 }
 
 std::string Cab::getCabID() const { return cabID; }
