@@ -1,71 +1,55 @@
-# Cab Express India - Smart Urban Mobility Network
+# Cab Express India - Enterprise C++ Smart Urban Mobility Network
 
-An Object-Oriented **Cab Booking & Fleet Management System** built with **100% C++ for core logics and backend** and clean **HTML5/CSS3/JavaScript (OpenStreetMap + Leaflet)** for the frontend interface.
-
-Designed around **SOLID principles** and clear OOP patterns to keep the codebase simple, modular, and easy to explain.
+An Object-Oriented **Cab Booking & Fleet Management System** built with **100% Pure C++ (C++14 / MinGW GCC)** for core logic, concurrency, binary audit ledgers, and HTTP networking, paired with an **HTML5/CSS3/JavaScript (OpenStreetMap + Leaflet)** web frontend.
 
 ---
 
-## 🏛️ SOLID Principles in this Project
+## 📚 University OOP C++ Syllabus Coverage (Unit 2 – Unit 6)
 
-1. **S — Single Responsibility Principle (SRP)**:
-   - [`Person`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/Person.h): Encapsulates user identity and credentials.
-   - [`Customer`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/Customer.h): Manages passenger wallet balance, ratings, and ride history.
-   - [`Driver`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/Driver.h): Tracks driver license, duty availability, cab assignment, and earnings.
-   - [`Trip`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/Trip.h): Holds trip telemetry and receipt details.
-   - [`CabFactory`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/CabFactory.h): Solely responsible for instantiating different cab types.
-   - [`BookingManager`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/BookingManager.h): Coordinates fleet dispatch, booking, and CSV file persistence.
-
-2. **O — Open/Closed Principle (OCP)**:
-   - The [`Cab`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/Cab.h) abstract class defines `virtual double calculateFare(double distanceKm) const = 0`.
-   - New cab categories (e.g., Bike, Auto, Luxury) can be added simply by creating a new class deriving from `Cab` without altering existing fare logic.
-
-3. **L — Liskov Substitution Principle (LSP)**:
-   - Any derived cab ([`MiniCab`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/MiniCab.h), [`SedanCab`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/SedanCab.h), [`SUVCab`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/SUVCab.h)) can substitute the base pointer `std::shared_ptr<Cab>` anywhere in `BookingManager` without breaking expectations.
-
-4. **I — Interface Segregation Principle (ISP)**:
-   - Clear, focused interfaces: `Person` defines user operations, `Cab` defines vehicle and fare operations, avoiding bloated, monolithic classes.
-
-5. **D — Dependency Inversion Principle (DIP)**:
-   - High-level modules like `BookingManager` depend upon abstractions (`Cab`, `Person`) rather than directly hardcoding concrete types, using `CabFactory` to create instances.
+| Unit | Core C++ Concepts Implemented | Where to Find It |
+| :--- | :--- | :--- |
+| **Unit 2: Classes & Objects** | Access modifiers, encapsulation, `this` pointer method chaining (`updateContact()`), method overloading, `friend` functions (`auditCustomerAccount()`, `verifySecurityPass()`), `new[]`/`delete[]` dynamic memory recovery, static counters & static methods, forward declarations. | `Person.h`, `Customer.h`, `Cab.h`, `RideSecurityPass.h` |
+| **Unit 3: Constructors & Destructors** | Default constructors, parameterized constructors with default arguments, constructor overloading, **Deep Copy Constructor** & Rule-of-Three copy assignment (`RideSecurityPass`), virtual destructors. | `RideSecurityPass.cpp`, `Customer.cpp`, `Driver.cpp` |
+| **Unit 4: Inheritance & Polymorphism** | **Single** (`Customer : Person`), **Hierarchical** (`MiniCab`, `SedanCab`, `SUVCab`, `ElectricCab : Cab`), **Multiple** (`Driver : Person, ITelemetryBeacon`), **Multilevel** (`Person -> Driver -> PremiumFleetDriver`), runtime virtual dispatch, and **Operator Overloading** (`<<`, `+`, `==`, `[]`). | `Driver.h`, `PremiumFleetDriver.h`, `ITelemetryBeacon.h`, `Trip.h`, `Cab.h` |
+| **Unit 5: File Handling** | `ifstream`, `ofstream`, `fstream`, binary & append file modes (`ios::in \| ios::out \| ios::binary \| ios::app \| ios::ate`), file pointer manipulators (`seekg()`, `seekp()`, `tellg()`, `tellp()`), stream error state checks (`good()`, `fail()`, `bad()`, `eof()`, `clear()`), and RFC-4180 CSV serialization. | `AuditLedger.h`, `AuditLedger.cpp`, `BookingManager.cpp` |
+| **Unit 6: Exceptions, Generics & SOLID** | Custom `std::exception` hierarchy (`CabBookingException`, `InsufficientBalanceException`, `NoDriverAvailableException`, `InvalidStateTransitionException`, `FileIOException`), nested `try-catch` with multiple `catch` clauses & `catch(...)`, **Class Templates** (`EntityRegistry<T>`, `CircularAuditBuffer<T, N>`), **Function Templates** (`calculateAverageRating<T>`, `clampValue<T>`), and all 5 SOLID principles. | `Exceptions.h`, `FleetTemplates.h`, `BookingManager.cpp`, `CabWebServer.cpp` |
 
 ---
 
-## 🗺️ Maps: OpenStreetMap + Leaflet
+## 🚀 Enterprise Mobility Features
 
-- **Visual Map & Tiles**: Powered by [Leaflet.js](https://leafletjs.com/) and [OpenStreetMap](https://www.openstreetmap.org/) tile servers (no paid proprietary API keys required).
-- **Geocoding**: OpenStreetMap **Nominatim API** resolves custom typed landmarks and addresses in Pune and other Indian cities into exact GPS coordinates.
-- **Routing**: High-speed road route polyline rendering and smooth animated taxi icons along the route.
+1. **Dynamic Surge Pricing Engine (Strategy Pattern)**:
+   - Interchangeable `ISurgeStrategy` implementations (`StandardPricingStrategy`, `PeakDemandSurgeStrategy`, `WeatherSurgeStrategy`, `EcoCarpoolStrategy`) scaling fares dynamically based on live driver supply.
+2. **Zero-Emission Electric EV Fleet & VIP Concierge Tier**:
+   - `ElectricCab` (`₹40 base + ₹9.5/km`) instantiated via `CabFactory` (Open/Closed Principle).
+   - `PremiumFleetDriver` (Multilevel Inheritance) receiving a 1.15x VIP performance bonus.
+3. **Smart Carpooling & Ride Cancellation Refunds**:
+   - 35% shared-ride savings via Carpool mode.
+   - Guarded state transitions and 90% wallet refunds via overloaded `Customer::operator+`.
+4. **4-Digit OTP Security Pass (`RideSecurityPass`)**:
+   - Deep-copied per-trip security token & deterministic 4-digit OTP issued on dispatch.
+5. **Emergency SOS Beacon & Tamper-Evident Binary Audit Ledger**:
+   - `ITelemetryBeacon` SOS alert pulls drivers offline and writes immutable `BinaryAuditRecord` structs to `audit_ledger.bin` with random-access `seekg()`/`tellg()` telemetry.
+6. **Thread-Safe Native C++ Winsock2 HTTP Server**:
+   - Multi-threaded client handlers protected by `std::mutex` and `std::lock_guard` in `BookingManager`.
 
 ---
 
-## ⚙️ Architecture: 100% C++ Logics + Web Frontend
-
-- **100% C++ Backend ([`CabWebServer.cpp`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/CabWebServer.cpp))**:
-  - Native Windows Sockets (`Winsock2.h`, `-lws2_32`).
-  - Directly executes C++ OOP models for authentication, fare calculations, driver dispatch, and CSV file storage (`customers.csv`, `drivers.csv`, `cabs.csv`, `trips.csv`).
-  - **No external frameworks or runtimes needed.**
-- **Clean Web Frontend ([`index.html`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/index.html), [`style.css`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/style.css), [`app.js`](file:///d:/2nd%20Year%20sem%201/OOP/Cab%20booking/app.js))**:
-  - Pure presentation and map rendering; sends form submissions to C++ and displays the result.
-
----
-
-## 🚀 How to Run
+## 🛠️ How to Run
 
 ### 1. Web Application (Recommended)
-Double click or run:
 ```cmd
 start_server.bat
 ```
-This starts **`CabWebServer.exe`** on port 8080 and automatically opens **`http://localhost:8080/`** in your browser.
+Starts `CabWebServer.exe` on port `8080` and opens `http://localhost:8080/`.
 
-### 2. Interactive Console Application
-```powershell
+### 2. Interactive Console Application & Live OOP Syllabus Diagnostics
+```cmd
 .\CabBookingApp.exe
 ```
+Select **Option `[4]` (OOP Diagnostics)** in the main menu for a live interactive demonstration of all Unit 2–6 C++ concepts.
 
-### 3. Rebuild from C++ Source
+### 3. Build from Source (MinGW GCC)
 ```cmd
 build.bat
 ```
-Compiles both `CabBookingApp.exe` and `CabWebServer.exe` with MinGW GCC.
