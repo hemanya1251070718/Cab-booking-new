@@ -1,2 +1,8 @@
-TRIP1001,CUST101,Rahul Sharma,DRV101,Rajesh Kumar,Mini (Economy),MH-12-MN-101,Shaniwar Wada,Pune Int. Airport (PNQ),12.5,200.00,2,2026-11-28 10:15:30
-TRIP1002,CUST102,Priya Patel,DRV201,Suresh Verma,Sedan (Comfort),MH-12-SD-201,FC Road,Hinjawadi IT Park Phase 1,18.0,464.00,2,2026-11-28 14:40:12
+TRIP1001,CUST101,Rahul Sharma,DRV101,Rajesh Kumar,Mini (Economy),MH-12-MN-101,Shaniwar Wada,Pune Int. Airport (PNQ),12.5,200,2,2026-11-28 10:15:30
+TRIP1002,CUST102,Priya Patel,DRV201,Suresh Verma,Sedan (Comfort),MH-12-SD-201,FC Road,Hinjawadi IT Park Phase 1,18,464,2,2026-11-28 14:40:12
+TRIP1003,CUST105,Hemanya Devendra Gillurkar,DRV201,Suresh Verma,Sedan (Comfort),MH-12-SD-201,"FC Road, Shivajinagar",Pune Int. Airport (PNQ),12.8,370.4,2,2026-11-29 22:55:15
+TRIP1004,CUST101,Rahul Sharma,DRV401,Arjun Kapoor,EV (Zero Emission),MH-12-EV-401,FC Road,Airport,10,87.75,3,2026-11-29 23:22:02
+TRIP1005,CUST106,Hemanya Devendra Gillurkar,DRV202,Vikram Singh,Sedan (Comfort),MH-12-SD-202,"VIT Pune, Kondhwa","Shaniwar Wada, Pune",9.2,305.6,2,2026-11-30 01:00:38
+TRIP1006,CUST107,Hrithik,DRV301,Ramesh Patel,SUV (7-Seater),MH-12-SV-301,Lodha Bella Vita Internal Road,"VIT, Pune (Kondhwa Campus)",9.6,490,2,2026-11-30 01:03:53
+TRIP1007,CUST101,Rahul Sharma,DRV401,Arjun Kapoor,EV (Zero Emission),MH-12-EV-401,VIT Pune,Airport,12,100.1,2,2026-11-30 01:11:30
+TRIP1008,CUST108,Demo Passenger,DRV108,Demo Driver,Sedan (Comfort),MH-12-SD-999,"Krushna Nagar,  Pune,  Pune City Subdistrict",VIT Pune (Bibwewadi Campus),7.8,350.5,2,2026-11-30 01:23:18

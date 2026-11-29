@@ -1,6 +1,8 @@
-DRV101,Rajesh Kumar,9811223344,rajesh@cabs.in,MH-12-DL-9821,Koregaon Park,CAB101,1,450.00,4.9
-DRV102,Amit Sharma,9822334455,amit@cabs.in,MH-12-DL-5432,Shivajinagar,CAB102,1,320.00,4.8
-DRV201,Suresh Verma,9833445566,suresh@cabs.in,MH-12-DL-1122,Pune Airport,CAB201,1,680.00,4.95
-DRV202,Vikram Singh,9844556677,vikram@cabs.in,MH-12-DL-4455,Hinjawadi,CAB202,1,250.00,4.7
-DRV301,Ramesh Patel,9855667788,ramesh@cabs.in,MH-12-DL-7788,Viman Nagar,CAB301,1,540.00,4.85
-DRV302,Sunil Yadav,9866778899,sunil@cabs.in,MH-12-DL-9900,FC Road,CAB302,1,400.00,5.0
+DRV101,Rajesh Kumar,9811223344,rajesh@cabs.in,MH-12-DL-9821,Koregaon Park,CAB101,1,450,4.9,pass123
+DRV102,Amit Sharma,9822334455,amit@cabs.in,MH-12-DL-5432,Shivajinagar,CAB102,1,320,4.8,pass123
+DRV201,Suresh Verma,9833445566,suresh@cabs.in,MH-12-DL-1122,Pune Int. Airport (PNQ),CAB201,0,994.84,4.95,pass123
+DRV202,Vikram Singh,9844556677,vikram@cabs.in,MH-12-DL-4455,"Shaniwar Wada, Pune",CAB202,0,509.76,4.7,pass123
+DRV301,Ramesh Patel,9855667788,ramesh@cabs.in,MH-12-DL-7788,"VIT, Pune (Kondhwa Campus)",CAB301,0,956.5,4.85,pass123
+DRV302,Sunil Yadav,9866778899,sunil@cabs.in,MH-12-DL-9900,FC Road,CAB302,1,400,5,pass123
+DRV401,Arjun Kapoor,9899001122,arjun.vip@cabs.in,MH-12-VIP-401,Koregaon Park,CAB401,1,183.623,4.99,pass123
+DRV108,Demo Driver,8888777766,demo.driver@cabexpress.in,MH-12-DEMO-999,VIT Pune (Bibwewadi Campus),CAB108,1,297.925,5,demo123

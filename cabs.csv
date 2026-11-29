@@ -1,6 +1,8 @@
-MINI,CAB101,Maruti WagonR,MH-12-MN-101,0
-MINI,CAB102,Hyundai Santro,MH-12-MN-102,0
-SEDAN,CAB201,Honda Amaze,MH-12-SD-201,0
-SEDAN,CAB202,Maruti Dzire,MH-12-SD-202,0
-SUV,CAB301,Toyota Innova,MH-12-SV-301,0
-SUV,CAB302,Mahindra XUV700,MH-12-SV-302,0
+Mini (Economy),CAB101,Maruti WagonR,MH-12-MN-101,0
+Mini (Economy),CAB102,Hyundai Santro,MH-12-MN-102,0
+Sedan (Comfort),CAB201,Honda Amaze,MH-12-SD-201,1
+Sedan (Comfort),CAB202,Maruti Dzire,MH-12-SD-202,1
+SUV (7-Seater),CAB301,Toyota Innova,MH-12-SV-301,1
+SUV (7-Seater),CAB302,Mahindra XUV700,MH-12-SV-302,0
+EV (Zero Emission),CAB401,Tata Nexon EV Max,MH-12-EV-401,0
+Sedan (Comfort),CAB108,Honda City eHEV,MH-12-SD-999,0
