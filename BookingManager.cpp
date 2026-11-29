@@ -427,7 +427,7 @@ double BookingManager::estimateFare(const std::string& cabTypeCategory, double d
 
 Trip BookingManager::bookRide(const std::string& customerID, const std::string& cabTypeCategory,
                               const std::string& pickup, const std::string& destination, double distanceKm,
-                              bool isCarpool) {
+                              bool isCarpool, bool autoComplete) {
     std::lock_guard<std::mutex> lock(managerMutex);
     auto customer = loginCustomer(customerID);
     if (!customer) {
@@ -451,30 +451,132 @@ Trip BookingManager::bookRide(const std::string& customerID, const std::string& 
         throw InsufficientBalanceException(totalFare, customer->getWalletBalance());
     }
 
-    driver->setAvailability(false);
-    cab->setIsBooked(true);
-
     customer->deductWalletBalance(totalFare);
-    driver->addEarnings(totalFare * 0.85); // Driver receives 85% share (VIP drivers get 1.15x via virtual override)
-    totalSystemRevenue += totalFare;
 
     std::string tripID = "TRIP" + std::to_string(1001 + trips.size());
+    TripStatus initialStatus = autoComplete ? TripStatus::COMPLETED : TripStatus::DRIVER_ASSIGNED;
+
     Trip trip(tripID, customer->getId(), customer->getName(),
               driver->getId(), driver->getName(), cab->getCabType(),
               cab->getPlateNumber(), pickup, destination, distanceKm, totalFare,
-              TripStatus::COMPLETED, "", multiplier, isCarpool);
+              initialStatus, "", multiplier, isCarpool);
+
+    if (autoComplete) {
+        driver->addEarnings(totalFare * 0.85);
+        totalSystemRevenue += totalFare;
+        driver->setCurrentLocation(destination);
+        driver->setAvailability(true);
+        cab->setIsBooked(false);
+    } else {
+        driver->setAvailability(false);
+        cab->setIsBooked(true);
+    }
 
     customer->addTripToHistory(tripID);
     driver->addCompletedTrip(tripID);
     trips.push_back(trip);
-
-    driver->setCurrentLocation(destination);
 
     auditLedger.appendRecord("BOOKING", tripID, customer->getId(), totalFare, multiplier);
     liveTelemetryBuffer.push("BOOKED " + tripID + " (" + cab->getCabType() + ", Surge " + std::to_string(multiplier) + "x)");
 
     saveData();
     return trip;
+}
+
+Trip BookingManager::advanceRideState(const std::string& tripID, TripStatus nextStatus, int otpPin) {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    for (auto& t : trips) {
+        if (t.getTripID() == tripID) {
+            if (nextStatus == TripStatus::IN_PROGRESS && otpPin != -1) {
+                // Verify 4-digit OTP via friend function (Unit 2)
+                if (!verifySecurityPass(t.getSecurityPass(), otpPin)) {
+                    throw InvalidInputException("Security OTP", "Incorrect 4-digit boarding OTP PIN!");
+                }
+            }
+
+            t.transitionTo(nextStatus);
+
+            if (nextStatus == TripStatus::COMPLETED) {
+                auto drv = findDriverByID(t.getDriverID());
+                if (drv) {
+                    drv->addEarnings(t.getFare() * 0.85);
+                    drv->setCurrentLocation(t.getDropLocation());
+                    drv->setAvailability(true);
+                    auto cab = findCabByID(drv->getAssignedCabID());
+                    if (cab) cab->setIsBooked(false);
+                }
+                totalSystemRevenue += t.getFare();
+                auditLedger.appendRecord("COMPLETE", tripID, t.getDriverID(), t.getFare(), t.getSurgeMultiplier());
+                liveTelemetryBuffer.push("COMPLETED " + tripID + " (Rs " + std::to_string(static_cast<int>(t.getFare())) + ")");
+            } else {
+                liveTelemetryBuffer.push("TRIP " + tripID + " -> " + t.getStatusString());
+            }
+
+            saveData();
+            return t;
+        }
+    }
+    throw InvalidInputException("Trip ID", "Trip not found: " + tripID);
+}
+
+void BookingManager::updateDriverLocation(const std::string& driverID, const std::string& location, double lat, double lon) {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    auto drv = findDriverByID(driverID);
+    if (!drv) {
+        throw InvalidInputException("Driver ID", "Driver not found.");
+    }
+    drv->setCurrentLocation(location);
+    drv->updateTelemetry(lat, lon, 14);
+    liveTelemetryBuffer.push("GPS UPDATE " + driverID + " -> " + location);
+    saveData();
+}
+
+double BookingManager::rateDriverForTrip(const std::string& tripID, double rating) {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    for (const auto& t : trips) {
+        if (t.getTripID() == tripID) {
+            auto drv = findDriverByID(t.getDriverID());
+            if (!drv) throw InvalidInputException("Driver ID", "Driver not found.");
+            drv->updateRating(rating);
+            liveTelemetryBuffer.push("RATED " + drv->getName() + " -> " + std::to_string(rating).substr(0, 3) + " stars");
+            saveData();
+            return drv->getRating();
+        }
+    }
+    throw InvalidInputException("Trip ID", "Trip not found: " + tripID);
+}
+
+const Trip* BookingManager::findTripByID(const std::string& tripID) const {
+    for (const auto& t : trips) {
+        if (t.getTripID() == tripID) return &t;
+    }
+    return nullptr;
+}
+
+const Trip* BookingManager::findActiveTripForCustomer(const std::string& customerID) const {
+    for (auto it = trips.rbegin(); it != trips.rend(); ++it) {
+        if (it->getCustomerID() == customerID &&
+            (it->getStatus() == TripStatus::DRIVER_ASSIGNED ||
+             it->getStatus() == TripStatus::DRIVER_ARRIVING ||
+             it->getStatus() == TripStatus::IN_PROGRESS ||
+             it->getStatus() == TripStatus::REQUESTED)) {
+            return &(*it);
+        }
+    }
+    return nullptr;
+}
+
+const Trip* BookingManager::findActiveTripForDriver(const std::string& driverID) const {
+    for (auto it = trips.rbegin(); it != trips.rend(); ++it) {
+        if (it->getDriverID() == driverID &&
+            (it->getStatus() == TripStatus::DRIVER_ASSIGNED ||
+             it->getStatus() == TripStatus::DRIVER_ARRIVING ||
+             it->getStatus() == TripStatus::IN_PROGRESS ||
+             it->getStatus() == TripStatus::REQUESTED)) {
+            return &(*it);
+        }
+    }
+    return nullptr;
 }
 
 double BookingManager::cancelRide(const std::string& tripID) {

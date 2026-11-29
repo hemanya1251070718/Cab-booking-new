@@ -90,9 +90,15 @@ public:
     double estimateFare(const std::string& cabTypeCategory, double distanceKm, bool isCarpool = false);
     Trip bookRide(const std::string& customerID, const std::string& cabTypeCategory, 
                   const std::string& pickup, const std::string& destination, double distanceKm,
-                  bool isCarpool = false);
+                  bool isCarpool = false, bool autoComplete = true);
+    Trip advanceRideState(const std::string& tripID, TripStatus nextStatus, int otpPin = 0);
     double cancelRide(const std::string& tripID);
     void triggerDriverSOS(const std::string& driverID, const std::string& reason);
+    void updateDriverLocation(const std::string& driverID, const std::string& location, double lat = 18.5204, double lon = 73.8567);
+    double rateDriverForTrip(const std::string& tripID, double rating);
+    const Trip* findActiveTripForCustomer(const std::string& customerID) const;
+    const Trip* findActiveTripForDriver(const std::string& driverID) const;
+    const Trip* findTripByID(const std::string& tripID) const;
 
     // History & Telemetry
     std::vector<Trip> getCustomerTripHistory(const std::string& customerID) const;

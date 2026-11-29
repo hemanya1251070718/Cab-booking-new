@@ -13,7 +13,7 @@
     <!-- Leaflet CSS for Maps -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="style.css?v=7">
+    <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 
@@ -356,15 +356,20 @@
                             </div>
                         </div>
 
-                        <!-- Smart Carpool & Dynamic Surge Indicator -->
-                        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; margin: 0.75rem 0; padding: 0.7rem 0.9rem; background: rgba(15, 23, 42, 0.55); border-radius: 10px; border: 1px solid rgba(255,255,255,0.08);">
-                            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; font-size: 0.9rem; margin:0;">
+                        <!-- Smart Carpool, Eco Savings & Fare Split Calculator -->
+                        <div class="carpool-surge-row">
+                            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; font-size: 0.88rem; margin:0;">
                                 <input type="checkbox" id="toggleCarpoolRide" onchange="onCarpoolToggleChange()">
                                 <span><i class="fa-solid fa-people-arrows text-cyan"></i> Smart Carpool (<strong>35% Off</strong>)</span>
                             </label>
                             <span id="surgeStatusBadge" class="pill-badge" style="background: rgba(245,158,11,0.18); color: #fbbf24; font-size: 0.78rem;">
                                 <i class="fa-solid fa-bolt"></i> 1.00x Standard
                             </span>
+                        </div>
+
+                        <div id="ecoSplitBanner" class="eco-split-bar hidden">
+                            <span><i class="fa-solid fa-leaf text-green"></i> CO₂ Saved: <strong id="ecoCo2Saved">0.0 kg</strong></span>
+                            <span><i class="fa-solid fa-user-group text-cyan"></i> Split (2x): <strong id="splitFareValue">₹0.00/person</strong></span>
                         </div>
 
                         <!-- Confirm Booking Button -->
@@ -397,6 +402,43 @@
                             <i class="fa-solid fa-crosshairs fa-beat"></i> <span id="mapPinBannerText">Click anywhere on the map to place pin...</span>
                             <button type="button" class="mini-action-btn" onclick="cancelMapPinMode()">Cancel</button>
                         </div>
+
+                        <!-- LIVE RIDE TRACKER CARD (Customer <-> Driver Real-Time Sync) -->
+                        <div id="liveRideTrackerCard" class="live-ride-tracker hidden">
+                            <div class="tracker-top">
+                                <div>
+                                    <span class="pill-badge green" id="trackerStatusBadge"><i class="fa-solid fa-satellite-dish fa-beat"></i> Driver Assigned</span>
+                                    <h4 id="trackerRouteTitle" style="margin-top:0.35rem; font-size:0.95rem;">Trip in Progress</h4>
+                                </div>
+                                <div class="otp-box">
+                                    <small>BOARDING OTP</small>
+                                    <strong id="trackerOtpPin">----</strong>
+                                </div>
+                            </div>
+
+                            <div class="tracker-steps">
+                                <div class="t-step active" id="tStep1"><i class="fa-solid fa-car"></i> Dispatched</div>
+                                <div class="t-step" id="tStep2"><i class="fa-solid fa-location-crosshairs"></i> Arriving</div>
+                                <div class="t-step" id="tStep3"><i class="fa-solid fa-shield-check"></i> In Transit</div>
+                                <div class="t-step" id="tStep4"><i class="fa-solid fa-flag-checkered"></i> Done</div>
+                            </div>
+
+                            <div class="tracker-driver-info">
+                                <div>
+                                    <strong id="trackerDriverName">Driver</strong>
+                                    <span id="trackerDriverMeta" style="display:block; font-size:0.78rem; color:var(--text-muted);">Cab • Plate • Rating</span>
+                                </div>
+                                <div class="tracker-actions">
+                                    <button type="button" class="btn btn-sm btn-primary" onclick="simulateSingleTabCompletion()" title="Complete immediately if testing in single tab">
+                                        <i class="fa-solid fa-forward-fast"></i> Instant Finish
+                                    </button>
+                                    <button type="button" class="btn btn-sm btn-danger" onclick="cancelActiveCustomerRide()">
+                                        <i class="fa-solid fa-ban"></i> Cancel
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
                         <div id="map" class="map-container"></div>
                     </div>
                 </div>
@@ -758,6 +800,16 @@
             <div class="receipt-body" id="receiptBody">
                 <!-- Dynamically generated invoice -->
             </div>
+            <div id="receiptRatingBox" class="receipt-rating-box">
+                <p style="font-size:0.85rem; margin-bottom:0.45rem; color:var(--text-muted);">Rate your Driver Experience (updates C++ Driver::updateRating)</p>
+                <div class="star-rating-row" id="starRatingRow">
+                    <button type="button" class="star-btn" onclick="submitDriverRating(1)">★</button>
+                    <button type="button" class="star-btn" onclick="submitDriverRating(2)">★</button>
+                    <button type="button" class="star-btn" onclick="submitDriverRating(3)">★</button>
+                    <button type="button" class="star-btn" onclick="submitDriverRating(4)">★</button>
+                    <button type="button" class="star-btn" onclick="submitDriverRating(5)">★</button>
+                </div>
+            </div>
             <div class="receipt-footer">
                 <button id="btnCloseReceipt" class="btn btn-primary btn-block">
                     <i class="fa-solid fa-check"></i> Close Receipt
@@ -769,6 +821,6 @@
     <!-- Leaflet JS for Interactive Maps -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <!-- App Logic Script -->
-    <script src="app.js?v=7"></script>
+    <script src="app.js?v=8"></script>
 </body>
 </html>

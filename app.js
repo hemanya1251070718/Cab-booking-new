@@ -93,6 +93,10 @@ let computedRoutesList = [];
 let selectedRouteIndex = 0;
 let activePinMode = null; // 'pickup' | 'drop' | null
 let currentTileLayer = null;
+let activeCustomerTrip = null;
+let liveSyncInterval = null;
+let lastCompletedReceiptTripId = null;
+let lastFaresMap = null;
 
 const CARPLAY_DARK_STYLES = [
     { elementType: "geometry", stylers: [{ color: "#0f172a" }] },
@@ -331,9 +335,15 @@ function loginSuccess(userObj, role) {
     }
 
     refreshAdminDashboard();
+    startLivePortalSync();
 }
 
 function handleLogout() {
+    if (liveSyncInterval) {
+        clearInterval(liveSyncInterval);
+        liveSyncInterval = null;
+    }
+    activeCustomerTrip = null;
     if (currentUser) {
         logAudit('user', `User ${currentUser.userObject.name} logged out.`);
     }
@@ -1214,6 +1224,7 @@ async function updateFareCardsFromCpp(distKm) {
     });
 
     if (res.status === 'success' && res.fares) {
+        lastFaresMap = res.fares;
         document.getElementById('priceMini').innerText = `₹${res.fares.mini.toFixed(2)}`;
         document.getElementById('priceSedan').innerText = `₹${res.fares.sedan.toFixed(2)}`;
         document.getElementById('priceSUV').innerText = `₹${res.fares.suv.toFixed(2)}`;
@@ -1226,7 +1237,25 @@ async function updateFareCardsFromCpp(distKm) {
         if (badge && res.surgeMultiplier !== undefined) {
             badge.innerHTML = `<i class="fa-solid fa-bolt"></i> ${res.surgeMultiplier.toFixed(2)}x ${res.surgeStrategy || 'Standard'}`;
         }
+        updateEcoAndSplitBanner(distKm);
     }
+}
+
+function updateEcoAndSplitBanner(distKm) {
+    const banner = document.getElementById('ecoSplitBanner');
+    if (!banner || !lastFaresMap) return;
+
+    const carpool = document.getElementById('toggleCarpoolRide')?.checked;
+    const fare = lastFaresMap[selectedCabType] || lastFaresMap.sedan || 0;
+    const d = parseFloat(distKm) || 0;
+
+    let co2Saved = 0;
+    if (selectedCabType === 'ev') co2Saved += d * 0.14;
+    if (carpool) co2Saved += d * 0.08;
+
+    document.getElementById('ecoCo2Saved').innerText = co2Saved > 0 ? `${co2Saved.toFixed(2)} kg (Eco)` : '0.0 kg (Switch to EV/Carpool)';
+    document.getElementById('splitFareValue').innerText = `₹${(fare / 2).toFixed(2)}/person`;
+    banner.classList.remove('hidden');
 }
 
 function onCarpoolToggleChange() {
@@ -1308,36 +1337,94 @@ async function processBooking() {
         pickup: locs.pickup,
         dropoff: locs.drop,
         distance: dist.toString(),
-        is_carpool: isCarpool ? 'true' : 'false'
+        is_carpool: isCarpool ? 'true' : 'false',
+        auto_complete: 'false'
     });
 
+    btn.disabled = false;
+    btn.innerHTML = `<i class="fa-solid fa-bolt"></i> Confirm & Dispatch Driver`;
+
     if (res.status !== 'success') {
-        btn.disabled = false;
-        btn.innerHTML = `<i class="fa-solid fa-bolt"></i> Confirm & Dispatch Driver`;
         showToast(res.message || "Ride booking failed in C++ backend!", "danger");
         return;
     }
 
     const trip = res.trip;
     cust.wallet = trip.updatedWallet;
+    activeCustomerTrip = trip;
 
-    animateTaxiAlongRoute(window.activeRouteCoords || [pickupMarker.getLatLng()], () => {
-        btn.disabled = false;
-        btn.innerHTML = `<i class="fa-solid fa-bolt"></i> Confirm & Dispatch Driver`;
+    logAudit('ride', `Trip ${trip.tripId} dispatched to ${trip.driverName} (${trip.cabPlate}) • OTP: ${trip.otpPin}`);
+    showToast(`Driver ${trip.driverName} dispatched! Share OTP ${trip.otpPin} to start ride.`, "success");
 
-        logAudit('ride', `Trip ${trip.tripId} booked in C++: ${trip.customerName} paid ₹${trip.fare.toFixed(2)} to Driver ${trip.driverName}.`);
-        showToast(`Trip ${trip.tripId} Dispatched! Driver ${trip.driverName} assigned.`, "success");
-        
-        updateHeaderBadges();
-        renderCustomerWalletSection();
-        showReceiptModal(trip);
-        refreshAdminDashboard();
+    updateHeaderBadges();
+    renderCustomerLiveRideTracker(trip);
+    renderCustomerWalletSection();
+    refreshAdminDashboard();
+}
+
+function renderCustomerLiveRideTracker(trip) {
+    const card = document.getElementById('liveRideTrackerCard');
+    if (!card) return;
+    if (!trip || trip.tripStatus === 2 || trip.tripStatus === 3) {
+        card.classList.add('hidden');
+        return;
+    }
+
+    card.classList.remove('hidden');
+    document.getElementById('trackerOtpPin').innerText = trip.otpPin || '----';
+    document.getElementById('trackerRouteTitle').innerText = `${trip.pickup} ➔ ${trip.dropoff}`;
+    document.getElementById('trackerDriverName').innerText = `${trip.driverName} (${trip.driverRating || 5.0}★) • ${trip.driverPhone || ''}`;
+    document.getElementById('trackerDriverMeta').innerText = `${trip.cabModel || trip.cabType} [${trip.cabPlate}] • At: ${trip.driverLocation || 'En Route'}`;
+
+    const badge = document.getElementById('trackerStatusBadge');
+    const s1 = document.getElementById('tStep1');
+    const s2 = document.getElementById('tStep2');
+    const s3 = document.getElementById('tStep3');
+    const s4 = document.getElementById('tStep4');
+    [s1, s2, s3, s4].forEach(el => { el.classList.remove('active', 'done'); });
+
+    const st = trip.tripStatus;
+    if (st === 5) { // DRIVER_ASSIGNED
+        badge.innerHTML = '<i class="fa-solid fa-satellite-dish fa-beat"></i> Driver Dispatched';
+        s1.classList.add('active');
+    } else if (st === 6) { // DRIVER_ARRIVING
+        badge.innerHTML = '<i class="fa-solid fa-location-crosshairs fa-beat"></i> Driver Arrived at Pickup!';
+        s1.classList.add('done'); s2.classList.add('active');
+    } else if (st === 1) { // IN_PROGRESS
+        badge.innerHTML = '<i class="fa-solid fa-route fa-beat"></i> OTP Verified • Ride In Transit';
+        s1.classList.add('done'); s2.classList.add('done'); s3.classList.add('active');
+    }
+}
+
+async function simulateSingleTabCompletion() {
+    if (!activeCustomerTrip) return;
+    const tid = activeCustomerTrip.tripId;
+    const otp = activeCustomerTrip.otpPin;
+
+    if (activeCustomerTrip.tripStatus !== 1) {
+        await callCppBackend({ action: 'advance_ride_state', trip_id: tid, next_status: '1', otp_pin: String(otp) });
+    }
+    animateTaxiAlongRoute(window.activeRouteCoords || [], async () => {
+        const res = await callCppBackend({ action: 'advance_ride_state', trip_id: tid, next_status: '2' });
+        if (res.status === 'success') {
+            await syncCustomerLiveState();
+        }
     });
+}
+
+async function cancelActiveCustomerRide() {
+    if (!activeCustomerTrip) return;
+    await cancelTripFromHistory(activeCustomerTrip.tripId);
+    activeCustomerTrip = null;
+    document.getElementById('liveRideTrackerCard')?.classList.add('hidden');
 }
 
 function showReceiptModal(trip) {
     const modal = document.getElementById('receiptModal');
     const body = document.getElementById('receiptBody');
+    lastCompletedReceiptTripId = trip.tripId;
+
+    document.querySelectorAll('.star-btn').forEach(b => b.classList.remove('selected'));
 
     body.innerHTML = `
         <div class="receipt-row"><span>Trip ID:</span> <strong>${trip.tripId}</strong></div>
@@ -1354,6 +1441,90 @@ function showReceiptModal(trip) {
     `;
 
     modal.classList.remove('hidden');
+}
+
+async function submitDriverRating(stars) {
+    if (!lastCompletedReceiptTripId) return;
+    const buttons = document.querySelectorAll('.star-btn');
+    buttons.forEach((b, idx) => b.classList.toggle('selected', idx < stars));
+
+    const res = await callCppBackend({
+        action: 'rate_driver',
+        trip_id: lastCompletedReceiptTripId,
+        rating: String(stars)
+    });
+    if (res.status === 'success') {
+        showToast(`Rated Driver ${stars}★! Updated C++ Driver Rating: ${res.newDriverRating}★`, "success");
+        refreshAdminDashboard();
+    }
+}
+
+function startLivePortalSync() {
+    if (liveSyncInterval) clearInterval(liveSyncInterval);
+    if (currentUser?.role === 'passenger') syncCustomerLiveState();
+    if (currentUser?.role === 'driver') syncDriverLiveDispatch();
+
+    liveSyncInterval = setInterval(() => {
+        if (!currentUser) return;
+        if (currentUser.role === 'passenger') syncCustomerLiveState();
+        else if (currentUser.role === 'driver') syncDriverLiveDispatch();
+    }, 2500);
+}
+
+async function syncCustomerLiveState() {
+    if (!currentUser || currentUser.role !== 'passenger') return;
+    const cust = currentUser.userObject;
+    const targetTripId = activeCustomerTrip ? activeCustomerTrip.tripId : '';
+
+    const res = await callCppBackend({
+        action: 'sync_customer_ride',
+        customer_id: cust.id,
+        trip_id: targetTripId
+    });
+    if (res.status !== 'success') return;
+
+    if (res.wallet !== undefined && res.wallet !== cust.wallet) {
+        cust.wallet = res.wallet;
+        updateHeaderBadges();
+    }
+
+    if (!res.hasTrip || !res.trip) {
+        activeCustomerTrip = null;
+        document.getElementById('liveRideTrackerCard')?.classList.add('hidden');
+        return;
+    }
+
+    const prevStatus = activeCustomerTrip ? activeCustomerTrip.tripStatus : null;
+    const trip = res.trip;
+
+    if (trip.tripStatus === 2) { // COMPLETED by Driver!
+        document.getElementById('liveRideTrackerCard')?.classList.add('hidden');
+        if (activeCustomerTrip && activeCustomerTrip.tripId === trip.tripId && prevStatus !== 2) {
+            showToast(`Ride ${trip.tripId} completed by ${trip.driverName}!`, "success");
+            showReceiptModal(trip);
+            renderCustomerWalletSection();
+            refreshAdminDashboard();
+        }
+        activeCustomerTrip = null;
+        return;
+    }
+
+    if (trip.tripStatus === 3) { // CANCELLED
+        activeCustomerTrip = null;
+        document.getElementById('liveRideTrackerCard')?.classList.add('hidden');
+        return;
+    }
+
+    activeCustomerTrip = trip;
+    renderCustomerLiveRideTracker(trip);
+
+    if (prevStatus !== null && prevStatus !== trip.tripStatus) {
+        if (trip.tripStatus === 6) showToast(`Driver ${trip.driverName} has arrived at pickup! Share OTP ${trip.otpPin}.`, "info");
+        if (trip.tripStatus === 1) {
+            showToast("OTP Verified! Your ride is now In Transit.", "success");
+            animateTaxiAlongRoute(window.activeRouteCoords || [], null);
+        }
+    }
 }
 
 function updateHeaderBadges() {
@@ -1474,12 +1645,12 @@ async function refreshOOPTelemetry() {
     if (elBin && bin) elBin.innerText = `${bin.fileSizeBytes} bytes (${bin.totalRecords} records)`;
 }
 
-// --- DEDICATED DRIVER PORTAL (100% C++ HANDLED) ---
+// --- DEDICATED DRIVER PORTAL (100% C++ HANDLED & LIVE SYNCED) ---
 function renderDriverPortal() {
     if (!currentUser || currentUser.role !== 'driver') return;
     const drv = currentUser.userObject;
 
-    document.getElementById('driverActiveName').innerText = drv.name;
+    document.getElementById('driverActiveName').innerText = `${drv.name} (${drv.rating || 5.0}★)`;
     document.getElementById('driverActiveLicense').innerText = drv.license;
     document.getElementById('driverActiveCab').innerText = `${drv.cabId} (${drv.cabModel || 'Car'} [${drv.cabPlate || 'Standard'}])`;
     document.getElementById('driverActiveEarnings').innerText = `₹${drv.earnings.toFixed(2)}`;
@@ -1492,6 +1663,176 @@ function renderDriverPortal() {
         btnStatus.className = 'btn btn-sm btn-danger';
         btnStatus.innerHTML = '<i class="fa-solid fa-circle"></i> On Trip / Offline';
     }
+
+    syncDriverLiveDispatch();
+    refreshDriverRosterCards();
+}
+
+async function syncDriverLiveDispatch() {
+    if (!currentUser || currentUser.role !== 'driver') return;
+    const drv = currentUser.userObject;
+
+    const res = await callCppBackend({
+        action: 'sync_driver_dispatch',
+        driver_id: drv.id
+    });
+    if (res.status !== 'success') return;
+
+    if (res.driver) {
+        drv.isAvailable = res.driver.isAvailable;
+        drv.earnings = res.driver.earnings;
+        drv.rating = res.driver.rating;
+        drv.location = res.driver.location;
+        document.getElementById('driverActiveName').innerText = `${drv.name} (${drv.rating.toFixed(1)}★)`;
+        document.getElementById('driverActiveEarnings').innerText = `₹${drv.earnings.toFixed(2)}`;
+
+        const btnStatus = document.getElementById('btnToggleDriverStatus');
+        if (drv.isAvailable) {
+            btnStatus.className = 'btn btn-sm btn-success';
+            btnStatus.innerHTML = '<i class="fa-solid fa-circle"></i> Available';
+        } else {
+            btnStatus.className = 'btn btn-sm btn-danger';
+            btnStatus.innerHTML = '<i class="fa-solid fa-circle"></i> On Trip / Offline';
+        }
+    }
+
+    const box = document.getElementById('driverActiveDispatchContainer');
+    if (!box) return;
+
+    if (!res.hasActiveTrip || !res.activeTrip) {
+        box.innerHTML = `<p style="color: var(--text-muted);">No active ride dispatch assigned right now. Current Location: <strong class="text-cyan">${drv.location}</strong></p>`;
+        return;
+    }
+
+    const t = res.activeTrip;
+    const existingOtpEl = document.getElementById('driverOtpInput');
+    const typedOtpVal = existingOtpEl ? existingOtpEl.value : '';
+
+    let controlsHtml = '';
+    if (t.tripStatus === 5) { // DRIVER_ASSIGNED
+        controlsHtml = `
+            <button type="button" onclick="driverNotifyArrived('${t.tripId}')" class="btn btn-sm btn-primary">
+                <i class="fa-solid fa-location-crosshairs"></i> I've Arrived at Pickup
+            </button>
+            <div style="display:flex; gap:0.4rem; align-items:center;">
+                <input type="text" id="driverOtpInput" class="custom-input" style="width:110px; padding:0.35rem 0.6rem;" placeholder="4-Digit OTP" value="${typedOtpVal}">
+                <button type="button" onclick="driverVerifyOtpAndStart('${t.tripId}')" class="btn btn-sm btn-success">
+                    <i class="fa-solid fa-key"></i> Verify & Start
+                </button>
+            </div>
+        `;
+    } else if (t.tripStatus === 6) { // DRIVER_ARRIVING
+        controlsHtml = `
+            <div style="display:flex; gap:0.4rem; align-items:center;">
+                <input type="text" id="driverOtpInput" class="custom-input" style="width:120px; padding:0.35rem 0.6rem;" placeholder="Enter OTP" value="${typedOtpVal}">
+                <button type="button" onclick="driverVerifyOtpAndStart('${t.tripId}')" class="btn btn-sm btn-success">
+                    <i class="fa-solid fa-play"></i> Verify OTP & Start Ride
+                </button>
+            </div>
+        `;
+    } else if (t.tripStatus === 1) { // IN_PROGRESS
+        controlsHtml = `
+            <button type="button" onclick="driverCompleteRide('${t.tripId}')" class="btn btn-success btn-block">
+                <i class="fa-solid fa-flag-checkered"></i> Complete Ride & Credit ₹${(t.fare * 0.85).toFixed(2)}
+            </button>
+        `;
+    }
+
+    box.innerHTML = `
+        <div style="width:100%;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
+                <span class="pill-badge green">${t.tripStatusText}</span>
+                <strong class="text-gold">${t.tripId} • ₹${t.fare.toFixed(2)}</strong>
+            </div>
+            <p style="font-size:0.88rem; margin-bottom:0.25rem;"><strong>Passenger:</strong> ${t.customerName} (${t.customerPhone})</p>
+            <p style="font-size:0.82rem; color:var(--text-muted); margin-bottom:0.75rem;">${t.pickup} ➔ ${t.dropoff} (${t.distance} km${t.isCarpool ? ' • Carpool' : ''})</p>
+            <div style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center;">
+                ${controlsHtml}
+            </div>
+        </div>
+    `;
+}
+
+async function driverNotifyArrived(tripId) {
+    const res = await callCppBackend({ action: 'advance_ride_state', trip_id: tripId, next_status: '6' });
+    if (res.status === 'success') {
+        showToast("Passenger notified that you have arrived!", "info");
+        syncDriverLiveDispatch();
+    } else showToast(res.message || "Update failed", "danger");
+}
+
+async function driverVerifyOtpAndStart(tripId) {
+    const otp = document.getElementById('driverOtpInput')?.value.trim();
+    if (!otp) {
+        showToast("Ask passenger for their 4-digit Boarding OTP!", "warning");
+        return;
+    }
+    const res = await callCppBackend({ action: 'advance_ride_state', trip_id: tripId, next_status: '1', otp_pin: otp });
+    if (res.status === 'success') {
+        showToast("OTP Verified in C++! Ride is now In Progress.", "success");
+        syncDriverLiveDispatch();
+    } else {
+        showToast(res.message || "Invalid OTP!", "danger");
+    }
+}
+
+async function driverCompleteRide(tripId) {
+    const res = await callCppBackend({ action: 'advance_ride_state', trip_id: tripId, next_status: '2' });
+    if (res.status === 'success') {
+        showToast(`Ride ${tripId} completed! Earnings credited in C++.`, "success");
+        syncDriverLiveDispatch();
+        refreshAdminDashboard();
+    } else {
+        showToast(res.message || "Failed to complete ride.", "danger");
+    }
+}
+
+async function updateDriverLocation() {
+    if (!currentUser || currentUser.role !== 'driver') return;
+    const drv = currentUser.userObject;
+    const newLoc = document.getElementById('inputDriverNewLocation')?.value.trim();
+    if (!newLoc) {
+        showToast("Please enter your current location landmark!", "warning");
+        return;
+    }
+    const res = await callCppBackend({
+        action: 'update_driver_location',
+        driver_id: drv.id,
+        location: newLoc
+    });
+    if (res.status === 'success') {
+        drv.location = newLoc;
+        showToast(`GPS Location updated to: ${newLoc}`, "success");
+        document.getElementById('inputDriverNewLocation').value = '';
+        syncDriverLiveDispatch();
+        refreshDriverRosterCards();
+        refreshAdminDashboard();
+    } else {
+        showToast(res.message || "Location update failed.", "danger");
+    }
+}
+
+async function refreshDriverRosterCards() {
+    const grid = document.getElementById('driverCardsGrid');
+    if (!grid) return;
+    const res = await callCppBackend({ action: 'get_all_data' });
+    if (res.status !== 'success' || !res.drivers) return;
+
+    grid.innerHTML = res.drivers.map(d => `
+        <div class="driver-card">
+            <div class="driver-card-header">
+                <div>
+                    <strong>${d.name}</strong> ${d.id === 'DRV401' ? '<span class="pill-badge" style="background:rgba(168,85,247,0.2);color:#c084fc;font-size:0.65rem;">VIP EV</span>' : ''}
+                    <div style="font-size:0.75rem; color:var(--text-muted);">${d.id} • ${d.cabId}</div>
+                </div>
+                <span class="driver-status-badge ${d.isAvailable ? 'available' : 'ontrip'}">${d.isAvailable ? 'Available' : 'Busy'}</span>
+            </div>
+            <div style="font-size:0.82rem; color:#cbd5e1; display:flex; justify-content:space-between;">
+                <span><i class="fa-solid fa-location-dot text-cyan"></i> ${d.location}</span>
+                <span class="text-gold">★ ${d.rating.toFixed(1)}</span>
+            </div>
+        </div>
+    `).join('');
 }
 
 async function toggleCurrentDriverAvailability() {
@@ -1623,6 +1964,7 @@ document.addEventListener('DOMContentLoaded', () => {
             document.querySelectorAll('.cab-card').forEach(c => c.classList.remove('active'));
             card.classList.add('active');
             selectedCabType = card.dataset.cabtype;
+            if (currentEstimatedDistanceKm > 0) updateEcoAndSplitBanner(currentEstimatedDistanceKm);
         });
     });
 

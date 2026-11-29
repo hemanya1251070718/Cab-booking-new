@@ -279,7 +279,7 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
             return json.str();
         }
 
-        // 6. BOOK RIDE (Dispatches driver, updates wallet, creates Trip + SecurityPass, writes Binary Ledger + CSV)
+        // 6. BOOK RIDE (Dispatches driver in DRIVER_ASSIGNED state for Live Customer <-> Driver Portal Sync)
         if (action == "book_ride") {
             std::string custId = params.count("customer_id") ? params.at("customer_id") : "";
             std::string cabType = params.count("cab_type") ? params.at("cab_type") : "mini";
@@ -287,9 +287,12 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
             std::string dropoff = params.count("dropoff") ? params.at("dropoff") : "Airport";
             double distance = params.count("distance") ? std::stod(params.at("distance")) : 5.0;
             bool isCarpool = params.count("is_carpool") && (params.at("is_carpool") == "true" || params.at("is_carpool") == "1");
+            bool autoComplete = params.count("auto_complete") && (params.at("auto_complete") == "true" || params.at("auto_complete") == "1");
 
-            Trip trip = manager->bookRide(custId, cabType, pickup, dropoff, distance, isCarpool);
+            Trip trip = manager->bookRide(custId, cabType, pickup, dropoff, distance, isCarpool, autoComplete);
             auto cust = manager->loginCustomer(custId);
+            auto drv = manager->findDriverByID(trip.getDriverID());
+            auto cab = drv ? manager->findCabByID(drv->getAssignedCabID()) : nullptr;
             double updatedWallet = cust ? cust->getWalletBalance() : 0.0;
 
             json << "{\"status\":\"success\",\"trip\":{"
@@ -298,6 +301,10 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
                  << "\"customerName\":\"" << escapeJSON(trip.getCustomerName()) << "\","
                  << "\"driverId\":\"" << escapeJSON(trip.getDriverID()) << "\","
                  << "\"driverName\":\"" << escapeJSON(trip.getDriverName()) << "\","
+                 << "\"driverPhone\":\"" << escapeJSON(drv ? drv->getPhone() : "") << "\","
+                 << "\"driverRating\":" << std::fixed << std::setprecision(1) << (drv ? drv->getRating() : 5.0) << ","
+                 << "\"driverLocation\":\"" << escapeJSON(drv ? drv->getCurrentLocation() : "Pune") << "\","
+                 << "\"cabModel\":\"" << escapeJSON(cab ? cab->getModel() : trip.getCabType()) << "\","
                  << "\"cabType\":\"" << escapeJSON(trip.getCabType()) << "\","
                  << "\"cabPlate\":\"" << escapeJSON(trip.getCabPlate()) << "\","
                  << "\"pickup\":\"" << escapeJSON(trip.getPickupLocation()) << "\","
@@ -306,11 +313,135 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
                  << "\"fare\":" << std::fixed << std::setprecision(2) << trip.getFare() << ","
                  << "\"surgeMultiplier\":" << std::fixed << std::setprecision(2) << trip.getSurgeMultiplier() << ","
                  << "\"isCarpool\":" << (trip.getIsCarpool() ? "true" : "false") << ","
+                 << "\"tripStatus\":" << static_cast<int>(trip.getStatus()) << ","
+                 << "\"tripStatusText\":\"" << escapeJSON(trip.getStatusString()) << "\","
                  << "\"otpPin\":" << trip.getSecurityPass().getOtpPin() << ","
                  << "\"securityToken\":\"" << escapeJSON(trip.getSecurityPass().getSecurityToken()) << "\","
                  << "\"timestamp\":\"" << escapeJSON(trip.getTimestamp()) << "\","
                  << "\"updatedWallet\":" << std::fixed << std::setprecision(2) << updatedWallet
                  << "}}";
+            return json.str();
+        }
+
+        // 6B. SYNC CUSTOMER LIVE RIDE STATE (Polled by Customer Portal)
+        if (action == "sync_customer_ride") {
+            std::string custId = params.count("customer_id") ? params.at("customer_id") : "";
+            std::string tripId = params.count("trip_id") ? params.at("trip_id") : "";
+            const Trip* tPtr = !tripId.empty() ? manager->findTripByID(tripId) : manager->findActiveTripForCustomer(custId);
+            auto cust = manager->loginCustomer(custId);
+
+            if (!tPtr) {
+                json << "{\"status\":\"success\",\"hasTrip\":false,\"wallet\":"
+                     << std::fixed << std::setprecision(2) << (cust ? cust->getWalletBalance() : 0.0) << "}";
+                return json.str();
+            }
+
+            auto drv = manager->findDriverByID(tPtr->getDriverID());
+            auto cab = drv ? manager->findCabByID(drv->getAssignedCabID()) : nullptr;
+
+            json << "{\"status\":\"success\",\"hasTrip\":true,"
+                 << "\"wallet\":" << std::fixed << std::setprecision(2) << (cust ? cust->getWalletBalance() : 0.0) << ","
+                 << "\"trip\":{"
+                 << "\"tripId\":\"" << escapeJSON(tPtr->getTripID()) << "\","
+                 << "\"customerId\":\"" << escapeJSON(tPtr->getCustomerID()) << "\","
+                 << "\"customerName\":\"" << escapeJSON(tPtr->getCustomerName()) << "\","
+                 << "\"driverId\":\"" << escapeJSON(tPtr->getDriverID()) << "\","
+                 << "\"driverName\":\"" << escapeJSON(tPtr->getDriverName()) << "\","
+                 << "\"driverPhone\":\"" << escapeJSON(drv ? drv->getPhone() : "") << "\","
+                 << "\"driverRating\":" << std::fixed << std::setprecision(1) << (drv ? drv->getRating() : 5.0) << ","
+                 << "\"driverLocation\":\"" << escapeJSON(drv ? drv->getCurrentLocation() : "") << "\","
+                 << "\"driverSosActive\":" << ((drv && drv->isSOSActive()) ? "true" : "false") << ","
+                 << "\"cabModel\":\"" << escapeJSON(cab ? cab->getModel() : tPtr->getCabType()) << "\","
+                 << "\"cabType\":\"" << escapeJSON(tPtr->getCabType()) << "\","
+                 << "\"cabPlate\":\"" << escapeJSON(tPtr->getCabPlate()) << "\","
+                 << "\"pickup\":\"" << escapeJSON(tPtr->getPickupLocation()) << "\","
+                 << "\"dropoff\":\"" << escapeJSON(tPtr->getDropLocation()) << "\","
+                 << "\"distance\":" << std::fixed << std::setprecision(1) << tPtr->getDistanceKm() << ","
+                 << "\"fare\":" << std::fixed << std::setprecision(2) << tPtr->getFare() << ","
+                 << "\"surgeMultiplier\":" << std::fixed << std::setprecision(2) << tPtr->getSurgeMultiplier() << ","
+                 << "\"isCarpool\":" << (tPtr->getIsCarpool() ? "true" : "false") << ","
+                 << "\"tripStatus\":" << static_cast<int>(tPtr->getStatus()) << ","
+                 << "\"tripStatusText\":\"" << escapeJSON(tPtr->getStatusString()) << "\","
+                 << "\"otpPin\":" << tPtr->getSecurityPass().getOtpPin() << ","
+                 << "\"securityToken\":\"" << escapeJSON(tPtr->getSecurityPass().getSecurityToken()) << "\","
+                 << "\"timestamp\":\"" << escapeJSON(tPtr->getTimestamp()) << "\""
+                 << "}}";
+            return json.str();
+        }
+
+        // 6C. SYNC DRIVER LIVE DISPATCH (Polled by Driver Portal)
+        if (action == "sync_driver_dispatch") {
+            std::string drvId = params.count("driver_id") ? params.at("driver_id") : "";
+            auto drv = manager->findDriverByID(drvId);
+            if (!drv) return "{\"status\":\"error\",\"message\":\"Driver not found.\"}";
+
+            const Trip* active = manager->findActiveTripForDriver(drvId);
+            json << "{\"status\":\"success\","
+                 << "\"driver\":{"
+                 << "\"id\":\"" << escapeJSON(drv->getId()) << "\","
+                 << "\"location\":\"" << escapeJSON(drv->getCurrentLocation()) << "\","
+                 << "\"isAvailable\":" << (drv->getAvailability() ? "true" : "false") << ","
+                 << "\"earnings\":" << std::fixed << std::setprecision(2) << drv->getTotalEarnings() << ","
+                 << "\"rating\":" << std::fixed << std::setprecision(2) << drv->getRating() << ","
+                 << "\"sosActive\":" << (drv->isSOSActive() ? "true" : "false")
+                 << "},";
+            if (!active) {
+                json << "\"hasActiveTrip\":false}";
+            } else {
+                auto cust = manager->loginCustomer(active->getCustomerID());
+                json << "\"hasActiveTrip\":true,\"activeTrip\":{"
+                     << "\"tripId\":\"" << escapeJSON(active->getTripID()) << "\","
+                     << "\"customerId\":\"" << escapeJSON(active->getCustomerID()) << "\","
+                     << "\"customerName\":\"" << escapeJSON(active->getCustomerName()) << "\","
+                     << "\"customerPhone\":\"" << escapeJSON(cust ? cust->getPhone() : "") << "\","
+                     << "\"pickup\":\"" << escapeJSON(active->getPickupLocation()) << "\","
+                     << "\"dropoff\":\"" << escapeJSON(active->getDropLocation()) << "\","
+                     << "\"distance\":" << std::fixed << std::setprecision(1) << active->getDistanceKm() << ","
+                     << "\"fare\":" << std::fixed << std::setprecision(2) << active->getFare() << ","
+                     << "\"isCarpool\":" << (active->getIsCarpool() ? "true" : "false") << ","
+                     << "\"tripStatus\":" << static_cast<int>(active->getStatus()) << ","
+                     << "\"tripStatusText\":\"" << escapeJSON(active->getStatusString()) << "\""
+                     << "}}";
+            }
+            return json.str();
+        }
+
+        // 6D. ADVANCE RIDE STATE (Driver Arriving / Verify OTP -> Start / Complete Ride)
+        if (action == "advance_ride_state") {
+            std::string tripId = params.count("trip_id") ? params.at("trip_id") : "";
+            int nextInt = params.count("next_status") ? std::stoi(params.at("next_status")) : 2;
+            int otpPin = params.count("otp_pin") ? std::stoi(params.at("otp_pin")) : 0;
+
+            Trip updated = manager->advanceRideState(tripId, static_cast<TripStatus>(nextInt), otpPin);
+            auto drv = manager->findDriverByID(updated.getDriverID());
+
+            json << "{\"status\":\"success\","
+                 << "\"tripId\":\"" << escapeJSON(updated.getTripID()) << "\","
+                 << "\"tripStatus\":" << static_cast<int>(updated.getStatus()) << ","
+                 << "\"tripStatusText\":\"" << escapeJSON(updated.getStatusString()) << "\","
+                 << "\"driverEarnings\":" << std::fixed << std::setprecision(2) << (drv ? drv->getTotalEarnings() : 0.0) << ","
+                 << "\"driverAvailable\":" << ((drv && drv->getAvailability()) ? "true" : "false")
+                 << "}";
+            return json.str();
+        }
+
+        // 6E. UPDATE DRIVER LOCATION (Persisted in C++ Driver & ITelemetryBeacon)
+        if (action == "update_driver_location") {
+            std::string drvId = params.count("driver_id") ? params.at("driver_id") : "";
+            std::string location = params.count("location") ? params.at("location") : "Pune City";
+            double lat = params.count("lat") ? std::stod(params.at("lat")) : 18.5204;
+            double lon = params.count("lon") ? std::stod(params.at("lon")) : 73.8567;
+            manager->updateDriverLocation(drvId, location, lat, lon);
+            json << "{\"status\":\"success\",\"driverId\":\"" << escapeJSON(drvId) << "\",\"location\":\"" << escapeJSON(location) << "\"}";
+            return json.str();
+        }
+
+        // 6F. RATE DRIVER FOR TRIP
+        if (action == "rate_driver") {
+            std::string tripId = params.count("trip_id") ? params.at("trip_id") : "";
+            double rating = params.count("rating") ? std::stod(params.at("rating")) : 5.0;
+            double newAvg = manager->rateDriverForTrip(tripId, rating);
+            json << "{\"status\":\"success\",\"newDriverRating\":" << std::fixed << std::setprecision(2) << newAvg << "}";
             return json.str();
         }
 
