@@ -128,18 +128,19 @@ static std::vector<std::string> parseCSVRow(const std::string& line) {
 }
 
 void BookingManager::saveData() {
-    // Save Customers
+    // Save Customers (includes password in col 7 for persistent login across restarts)
     std::ofstream custFile("customers.csv");
     if (custFile.is_open() && custFile.good()) {
         for (const auto& c : customers) {
             custFile << escapeCSV(c->getId()) << "," << escapeCSV(c->getName()) << ","
                      << escapeCSV(c->getPhone()) << "," << escapeCSV(c->getEmail()) << ","
-                     << c->getWalletBalance() << "," << c->getRating() << "\n";
+                     << c->getWalletBalance() << "," << c->getRating() << ","
+                     << escapeCSV(c->getPassword()) << "\n";
         }
         custFile.close();
     }
 
-    // Save Drivers
+    // Save Drivers (includes password in col 11 for persistent login across restarts)
     std::ofstream drvFile("drivers.csv");
     if (drvFile.is_open() && drvFile.good()) {
         for (const auto& d : drivers) {
@@ -147,7 +148,8 @@ void BookingManager::saveData() {
                     << escapeCSV(d->getPhone()) << "," << escapeCSV(d->getEmail()) << ","
                     << escapeCSV(d->getLicenseNumber()) << "," << escapeCSV(d->getCurrentLocation()) << ","
                     << escapeCSV(d->getAssignedCabID()) << "," << (d->getAvailability() ? "1" : "0") << ","
-                    << d->getTotalEarnings() << "," << d->getRating() << "\n";
+                    << d->getTotalEarnings() << "," << d->getRating() << ","
+                    << escapeCSV(d->getPassword()) << "\n";
         }
         drvFile.close();
     }
@@ -190,8 +192,12 @@ void BookingManager::loadData() {
             auto cols = parseCSVRow(line);
             if (cols.size() >= 6) {
                 try {
-                    customers.push_back(std::make_shared<Customer>(
-                        cols[0], cols[1], cols[2], cols[3], std::stod(cols[4]), std::stod(cols[5])));
+                    auto cust = std::make_shared<Customer>(
+                        cols[0], cols[1], cols[2], cols[3], std::stod(cols[4]), std::stod(cols[5]));
+                    if (cols.size() >= 7 && !cols[6].empty()) {
+                        cust->setPassword(cols[6]);
+                    }
+                    customers.push_back(cust);
                 } catch (...) { continue; }
             }
         }
@@ -240,6 +246,9 @@ void BookingManager::loadData() {
                     if (earned > 0.0) {
                         // Restore raw earnings directly without re-applying VIP multiplier
                         driver->Driver::addEarnings(earned);
+                    }
+                    if (cols.size() >= 11 && !cols[10].empty()) {
+                        driver->setPassword(cols[10]);
                     }
                     drivers.push_back(driver);
                 } catch (...) { continue; }

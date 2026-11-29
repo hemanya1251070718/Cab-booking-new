@@ -119,18 +119,32 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
     std::ostringstream json;
 
     try {
-        // 1. PASSENGER LOGIN
+        // 1. PASSENGER LOGIN (Matches ID, Phone, or Email case-insensitively)
         if (action == "passenger_login") {
             auto itUser = params.find("username");
             auto itPass = params.find("password");
             std::string username = (itUser != params.end()) ? itUser->second : "";
             std::string password = (itPass != params.end()) ? itPass->second : "";
 
+            std::string lowerUser = username;
+            std::transform(lowerUser.begin(), lowerUser.end(), lowerUser.begin(), ::tolower);
+
             std::shared_ptr<Customer> cust = manager->loginCustomer(username);
             if (!cust) cust = manager->findCustomerByPhone(username);
+            if (!cust) {
+                for (const auto& c : manager->getAllCustomers()) {
+                    std::string cid = c->getId(), cemail = c->getEmail();
+                    std::transform(cid.begin(), cid.end(), cid.begin(), ::tolower);
+                    std::transform(cemail.begin(), cemail.end(), cemail.begin(), ::tolower);
+                    if (cid == lowerUser || cemail == lowerUser || c->getPhone() == username) {
+                        cust = c;
+                        break;
+                    }
+                }
+            }
 
             if (!cust) {
-                return "{\"status\":\"error\",\"message\":\"Customer not found with ID or Phone!\"}";
+                return "{\"status\":\"error\",\"message\":\"Customer not found with ID, Phone, or Email!\"}";
             }
             if (!cust->getPassword().empty() && !password.empty() && cust->getPassword() != password) {
                 return "{\"status\":\"error\",\"message\":\"Incorrect passenger password!\"}";
@@ -176,15 +190,22 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
             return "{\"status\":\"error\",\"message\":\"Failed to create passenger account.\"}";
         }
 
-        // 3. DRIVER LOGIN
+        // 3. DRIVER LOGIN (Matches ID, Phone, License, or Email case-insensitively)
         if (action == "driver_login") {
             std::string username = params.count("username") ? params.at("username") : "";
             std::string password = params.count("password") ? params.at("password") : "";
 
+            std::string lowerUser = username;
+            std::transform(lowerUser.begin(), lowerUser.end(), lowerUser.begin(), ::tolower);
+
             std::shared_ptr<Driver> drv = manager->findDriverByID(username);
             if (!drv) {
                 for (const auto& d : manager->getAllDrivers()) {
-                    if (d->getLicenseNumber() == username || d->getPhone() == username) {
+                    std::string did = d->getId(), dlic = d->getLicenseNumber(), demail = d->getEmail();
+                    std::transform(did.begin(), did.end(), did.begin(), ::tolower);
+                    std::transform(dlic.begin(), dlic.end(), dlic.begin(), ::tolower);
+                    std::transform(demail.begin(), demail.end(), demail.begin(), ::tolower);
+                    if (did == lowerUser || dlic == lowerUser || demail == lowerUser || d->getPhone() == username) {
                         drv = d;
                         break;
                     }
