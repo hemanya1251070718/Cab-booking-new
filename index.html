@@ -13,7 +13,7 @@
     <!-- Leaflet CSS for Maps -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 
@@ -215,16 +215,17 @@
                             <span id="mapProviderBadge" class="pill-badge">Smart Maps Initializing...</span>
                         </div>
 
-                        <!-- City Selector (Location Bias) -->
+                        <!-- City Pill Selector (Zero Dropdowns) -->
                         <div class="form-group">
-                            <label><i class="fa-solid fa-city"></i> Search Region / City Bias</label>
-                            <select id="cityPreset" class="custom-select">
-                                <option value="pune">Pune (All Pune Areas, Colleges, IT Parks & Streets)</option>
-                                <option value="delhi">Delhi NCR (Connaught Place / Gurgaon / Noida / Airport)</option>
-                                <option value="bengaluru">Bengaluru (MG Road / Whitefield / Electronic City)</option>
-                                <option value="mumbai">Mumbai (Marine Drive / BKC / Bandra / Airport)</option>
-                                <option value="hyderabad">Hyderabad (Hitec City / Banjara Hills / Airport)</option>
-                            </select>
+                            <label><i class="fa-solid fa-city"></i> City Search Bias</label>
+                            <input type="hidden" id="cityPreset" value="pune">
+                            <div class="city-pills-row" id="cityPillsRow">
+                                <button type="button" class="city-pill active" data-city="pune" onclick="selectCityPill('pune', this)">Pune</button>
+                                <button type="button" class="city-pill" data-city="mumbai" onclick="selectCityPill('mumbai', this)">Mumbai</button>
+                                <button type="button" class="city-pill" data-city="delhi" onclick="selectCityPill('delhi', this)">Delhi NCR</button>
+                                <button type="button" class="city-pill" data-city="bengaluru" onclick="selectCityPill('bengaluru', this)">Bengaluru</button>
+                                <button type="button" class="city-pill" data-city="hyderabad" onclick="selectCityPill('hyderabad', this)">Hyderabad</button>
+                            </div>
                         </div>
 
                         <!-- Unified Uber-Style Fuzzy Search Inputs -->
@@ -244,7 +245,7 @@
                                 </div>
                                 <div class="search-input-container">
                                     <input type="text" id="pickupSearchInput" class="custom-input" autocomplete="off"
-                                           placeholder="Search any Pune place, street, mall or landmark..." value="Shaniwar Wada, Pune">
+                                           placeholder="Search pickup (e.g. VIT Pune, FC Road, Kothrud, Swargate...)">
                                     <button type="button" class="clear-input-btn" onclick="clearSearchInput('pickup')" title="Clear"><i class="fa-solid fa-xmark"></i></button>
                                 </div>
                                 <div id="pickupAutocompleteList" class="autocomplete-dropdown hidden"></div>
@@ -269,7 +270,7 @@
                                 </div>
                                 <div class="search-input-container">
                                     <input type="text" id="dropSearchInput" class="custom-input" autocomplete="off"
-                                           placeholder="Where to? (e.g. VIT Pune, Airport, FC Road, Balewadi)" value="Pune International Airport">
+                                           placeholder="Where to? (e.g. Pune Airport, Phoenix Mall, Balewadi...)">
                                     <button type="button" class="clear-input-btn" onclick="clearSearchInput('drop')" title="Clear"><i class="fa-solid fa-xmark"></i></button>
                                 </div>
                                 <div id="dropAutocompleteList" class="autocomplete-dropdown hidden"></div>
@@ -768,6 +769,6 @@
     <!-- Leaflet JS for Interactive Maps -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <!-- App Logic Script -->
-    <script src="app.js"></script>
+    <script src="app.js?v=7"></script>
 </body>
 </html>

@@ -87,8 +87,8 @@ let gDropMarker = null;
 let gRoutePolylines = [];
 let gTaxiMarker = null;
 let lAltPolylines = [];
-let selectedPickupPlace = { name: "Shaniwar Wada, Pune", coords: [18.5196, 73.8553] };
-let selectedDropPlace = { name: "Pune International Airport", coords: [18.5822, 73.9197] };
+let selectedPickupPlace = null;
+let selectedDropPlace = null;
 let computedRoutesList = [];
 let selectedRouteIndex = 0;
 let activePinMode = null; // 'pickup' | 'drop' | null
@@ -513,32 +513,29 @@ function toggleTrafficLayer() {
     }
 }
 
+function selectCityPill(cityKey, btnEl) {
+    const cityInfo = INDIAN_CITY_DATA[cityKey];
+    if (!cityInfo) return;
+
+    const hiddenInput = document.getElementById('cityPreset');
+    if (hiddenInput) hiddenInput.value = cityKey;
+
+    document.querySelectorAll('.city-pill').forEach(p => p.classList.remove('active'));
+    if (btnEl) btnEl.classList.add('active');
+
+    renderHotspotChips(cityKey);
+
+    if (useGoogleMaps && gMap) {
+        gMap.setCenter({ lat: cityInfo.center[0], lng: cityInfo.center[1] });
+        gMap.setZoom(12);
+    } else if (currentMap) {
+        currentMap.setView(cityInfo.center, 12);
+    }
+    showToast(`Search region set to ${cityInfo.name}`, "info");
+}
+
 function setupCitySelectors() {
-    const citySelect = document.getElementById('cityPreset');
-    if (!citySelect) return;
-
-    citySelect.addEventListener('change', (e) => {
-        const cityKey = e.target.value;
-        const cityInfo = INDIAN_CITY_DATA[cityKey];
-        if (!cityInfo) return;
-
-        renderHotspotChips(cityKey);
-        const locKeys = Object.keys(cityInfo.locations);
-        if (locKeys.length >= 2) {
-            selectedPickupPlace = { name: locKeys[0], coords: cityInfo.locations[locKeys[0]] };
-            selectedDropPlace = { name: locKeys[1], coords: cityInfo.locations[locKeys[1]] };
-            document.getElementById('pickupSearchInput').value = locKeys[0];
-            document.getElementById('dropSearchInput').value = locKeys[1];
-        }
-
-        if (useGoogleMaps && gMap) {
-            gMap.setCenter({ lat: cityInfo.center[0], lng: cityInfo.center[1] });
-            gMap.setZoom(12);
-        } else if (currentMap) {
-            currentMap.setView(cityInfo.center, 12);
-        }
-        updateMapMarkersOnly();
-    });
+    renderHotspotChips('pune');
 }
 
 function renderHotspotChips(cityKey) {
@@ -662,6 +659,28 @@ function useCurrentGPSLocation() {
 }
 
 // --- UBER-STYLE FUZZY AUTOCOMPLETE (Google Places v1 + Photon Fallback) ---
+function showPopularSuggestions(target) {
+    const cityKey = document.getElementById('cityPreset')?.value || 'pune';
+    const cityInfo = INDIAN_CITY_DATA[cityKey] || INDIAN_CITY_DATA.pune;
+
+    const popularMap = cityKey === 'pune' ? {
+        "VIT Pune (Kondhwa Campus)": [18.4597, 73.8844],
+        "VIT Pune (Bibwewadi Campus)": [18.4636, 73.8682],
+        "Swargate Bus Stand, Pune": [18.5018, 73.8636],
+        "Balewadi High Street, Baner": [18.5735, 73.7798],
+        ...cityInfo.locations
+    } : cityInfo.locations;
+
+    const items = Object.entries(popularMap).slice(0, 8).map(([name, coords]) => ({
+        provider: 'popular',
+        title: name.split(',')[0],
+        subtitle: `Popular in ${cityInfo.name} • ${name}`,
+        fullName: name,
+        coords
+    }));
+    renderAutocompleteDropdown(items, target);
+}
+
 function setupAutocompleteInputs() {
     const bindInput = (inputId, listId, target) => {
         const inputEl = document.getElementById(inputId);
@@ -669,17 +688,27 @@ function setupAutocompleteInputs() {
         if (!inputEl || !listEl) return;
 
         let debounceTimer = null;
+
+        inputEl.addEventListener('focus', () => {
+            const q = inputEl.value.trim();
+            if (q.length === 0) {
+                showPopularSuggestions(target);
+            } else {
+                fetchAutocompleteSuggestions(q, target);
+            }
+        });
+
         inputEl.addEventListener('input', () => {
             if (target === 'pickup') selectedPickupPlace = null;
             else selectedDropPlace = null;
 
             const q = inputEl.value.trim();
             clearTimeout(debounceTimer);
-            if (q.length < 2) {
-                listEl.classList.add('hidden');
+            if (q.length === 0) {
+                showPopularSuggestions(target);
                 return;
             }
-            debounceTimer = setTimeout(() => fetchAutocompleteSuggestions(q, target), 240);
+            debounceTimer = setTimeout(() => fetchAutocompleteSuggestions(q, target), 180);
         });
     };
 
@@ -712,7 +741,7 @@ async function fetchAutocompleteSuggestions(query, target) {
                     locationBias: {
                         circle: {
                             center: { latitude: cityInfo.center[0], longitude: cityInfo.center[1] },
-                            radius: 40000.0
+                            radius: 50000.0
                         }
                     },
                     includedRegionCodes: ["in"]
@@ -720,7 +749,7 @@ async function fetchAutocompleteSuggestions(query, target) {
             });
             if (res.ok) {
                 const data = await res.json();
-                items = (data.suggestions || []).slice(0, 6).map(s => {
+                items = (data.suggestions || []).slice(0, 8).map(s => {
                     const p = s.placePrediction;
                     return {
                         provider: 'google',
@@ -736,13 +765,13 @@ async function fetchAutocompleteSuggestions(query, target) {
         }
     }
 
-    if (items.length === 0) {
+    if (items.length < 3) {
         try {
-            const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&lat=${cityInfo.center[0]}&lon=${cityInfo.center[1]}&limit=6`;
+            const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&lat=${cityInfo.center[0]}&lon=${cityInfo.center[1]}&limit=8`;
             const res = await fetch(url);
             if (res.ok) {
                 const data = await res.json();
-                items = (data.features || []).map(f => {
+                const photonItems = (data.features || []).map(f => {
                     const props = f.properties || {};
                     const coords = f.geometry?.coordinates || [cityInfo.center[1], cityInfo.center[0]];
                     const title = props.name || props.street || query;
@@ -755,6 +784,7 @@ async function fetchAutocompleteSuggestions(query, target) {
                         coords: [coords[1], coords[0]]
                     };
                 });
+                items = items.concat(photonItems).slice(0, 10);
             }
         } catch (e) {
             console.warn("Photon autocomplete error:", e);
@@ -826,6 +856,9 @@ async function selectAutocompleteItem(item, target) {
         if (target === 'pickup') selectedPickupPlace = placeObj;
         else selectedDropPlace = placeObj;
         updateMapMarkersOnly();
+        if (selectedPickupPlace && selectedDropPlace) {
+            calculateOSRMRoute();
+        }
     }
 }
 

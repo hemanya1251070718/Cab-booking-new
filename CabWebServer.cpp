@@ -99,6 +99,8 @@ void sendHttpResponse(SOCKET client, int statusCode, const std::string& statusTe
     response << "HTTP/1.1 " << statusCode << " " << statusText << "\r\n"
              << "Content-Type: " << contentType << "\r\n"
              << "Content-Length: " << body.length() << "\r\n"
+             << "Cache-Control: no-store, no-cache, must-revalidate\r\n"
+             << "Pragma: no-cache\r\n"
              << "Access-Control-Allow-Origin: *\r\n"
              << "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
              << "Access-Control-Allow-Headers: Content-Type\r\n"
