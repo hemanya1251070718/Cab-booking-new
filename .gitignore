@@ -2,5 +2,6 @@
 *.o
 *.bin
 *.log
+map_config.json
 .vscode/
 .idea/

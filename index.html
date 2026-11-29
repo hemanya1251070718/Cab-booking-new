@@ -212,55 +212,89 @@
                     <div class="booking-panel glass-card">
                         <div class="panel-header">
                             <h2><i class="fa-solid fa-location-dot"></i> Plan Your Ride</h2>
-                            <span class="pill-badge">OSRM API + Custom Typing</span>
+                            <span id="mapProviderBadge" class="pill-badge">Smart Maps Initializing...</span>
                         </div>
 
-                        <!-- City Selector -->
+                        <!-- City Selector (Location Bias) -->
                         <div class="form-group">
-                            <label><i class="fa-solid fa-city"></i> Select City / Region</label>
+                            <label><i class="fa-solid fa-city"></i> Search Region / City Bias</label>
                             <select id="cityPreset" class="custom-select">
-                                <option value="pune">Pune (Shaniwar Wada / Hinjawadi / Airport)</option>
-                                <option value="delhi">Delhi NCR (Connaught Place / IGI Airport)</option>
-                                <option value="bengaluru">Bengaluru (MG Road / Airport)</option>
-                                <option value="mumbai">Mumbai (Marine Drive / BKC)</option>
-                                <option value="hyderabad">Hyderabad (Hitec City / Airport)</option>
+                                <option value="pune">Pune (All Pune Areas, Colleges, IT Parks & Streets)</option>
+                                <option value="delhi">Delhi NCR (Connaught Place / Gurgaon / Noida / Airport)</option>
+                                <option value="bengaluru">Bengaluru (MG Road / Whitefield / Electronic City)</option>
+                                <option value="mumbai">Mumbai (Marine Drive / BKC / Bandra / Airport)</option>
+                                <option value="hyderabad">Hyderabad (Hitec City / Banjara Hills / Airport)</option>
                             </select>
                         </div>
 
-                        <!-- Location Input Mode Toggle -->
-                        <div class="input-mode-toggle">
-                            <label><input type="radio" name="locMode" value="preset" checked onchange="toggleLocationInputMode('preset')"> Select Presets</label>
-                            <label><input type="radio" name="locMode" value="manual" onchange="toggleLocationInputMode('manual')"> Type Custom Location</label>
-                        </div>
+                        <!-- Unified Uber-Style Fuzzy Search Inputs -->
+                        <div class="route-inputs uber-search-box">
+                            <!-- Pickup Search -->
+                            <div class="form-group autocomplete-wrapper">
+                                <div class="input-label-row">
+                                    <label><i class="fa-solid fa-circle-dot text-green"></i> Pickup Location</label>
+                                    <div class="input-mini-actions">
+                                        <button type="button" class="mini-action-btn" onclick="useCurrentGPSLocation()" title="Use My Current GPS Location">
+                                            <i class="fa-solid fa-location-crosshairs"></i> My GPS
+                                        </button>
+                                        <button type="button" id="btnPinPickup" class="mini-action-btn" onclick="activateMapPinMode('pickup')" title="Click anywhere on map to set pickup">
+                                            <i class="fa-solid fa-map-pin"></i> Pin on Map
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="search-input-container">
+                                    <input type="text" id="pickupSearchInput" class="custom-input" autocomplete="off"
+                                           placeholder="Search any Pune place, street, mall or landmark..." value="Shaniwar Wada, Pune">
+                                    <button type="button" class="clear-input-btn" onclick="clearSearchInput('pickup')" title="Clear"><i class="fa-solid fa-xmark"></i></button>
+                                </div>
+                                <div id="pickupAutocompleteList" class="autocomplete-dropdown hidden"></div>
+                            </div>
 
-                        <!-- Location Selectors (Dropdown Mode) -->
-                        <div id="presetLocationContainer" class="route-inputs">
-                            <div class="form-group">
-                                <label><i class="fa-solid fa-circle-dot text-green"></i> Pickup Location</label>
-                                <select id="pickupSelect" class="custom-select"></select>
+                            <!-- Swap Button -->
+                            <div class="swap-row">
+                                <button type="button" class="btn-swap-locs" onclick="swapPickupAndDrop()" title="Swap Pickup & Dropoff">
+                                    <i class="fa-solid fa-arrow-down-up-across-line"></i>
+                                </button>
                             </div>
-                            <div class="form-group">
-                                <label><i class="fa-solid fa-location-pin text-red"></i> Dropoff Location</label>
-                                <select id="dropSelect" class="custom-select"></select>
-                            </div>
-                        </div>
 
-                        <!-- Manual Location Inputs (Custom Typing Mode) -->
-                        <div id="manualLocationContainer" class="route-inputs hidden">
-                            <div class="form-group">
-                                <label><i class="fa-solid fa-pen-to-square text-green"></i> Type Pickup Address/Landmark</label>
-                                <input type="text" id="pickupManualInput" class="custom-input" placeholder="e.g. Kothrud Bus Stand, Pune">
+                            <!-- Dropoff Search -->
+                            <div class="form-group autocomplete-wrapper">
+                                <div class="input-label-row">
+                                    <label><i class="fa-solid fa-location-pin text-red"></i> Dropoff Location</label>
+                                    <div class="input-mini-actions">
+                                        <button type="button" id="btnPinDrop" class="mini-action-btn" onclick="activateMapPinMode('drop')" title="Click anywhere on map to set dropoff">
+                                            <i class="fa-solid fa-map-pin"></i> Pin on Map
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="search-input-container">
+                                    <input type="text" id="dropSearchInput" class="custom-input" autocomplete="off"
+                                           placeholder="Where to? (e.g. VIT Pune, Airport, FC Road, Balewadi)" value="Pune International Airport">
+                                    <button type="button" class="clear-input-btn" onclick="clearSearchInput('drop')" title="Clear"><i class="fa-solid fa-xmark"></i></button>
+                                </div>
+                                <div id="dropAutocompleteList" class="autocomplete-dropdown hidden"></div>
                             </div>
-                            <div class="form-group">
-                                <label><i class="fa-solid fa-pen-to-square text-red"></i> Type Dropoff Address/Landmark</label>
-                                <input type="text" id="dropManualInput" class="custom-input" placeholder="e.g. Phoenix Marketcity, Viman Nagar">
-                            </div>
+
+                            <!-- Quick Popular Hotspots -->
+                            <div id="hotspotChipsContainer" class="hotspot-chips"></div>
                         </div>
 
                         <!-- Calculate Distance Button -->
                         <button id="btnEstimateDistance" class="btn btn-primary btn-block">
-                            <i class="fa-solid fa-calculator"></i> Calculate Route & Fares (OpenStreetMap + Leaflet)
+                            <i class="fa-solid fa-route"></i> Find All Routes & Compare Fares
                         </button>
+
+                        <!-- Multi-Route Alternatives Selector (Shortest vs Fastest vs Alternate) -->
+                        <div id="routeAlternativesContainer" class="route-alternatives-section hidden">
+                            <div class="routes-header">
+                                <h4><i class="fa-solid fa-code-branch text-cyan"></i> Recommended Routes (Click to Switch)</h4>
+                                <button type="button" class="mini-action-btn" onclick="toggleTurnByTurnDrawer()">
+                                    <i class="fa-solid fa-diamond-turn-right"></i> Steps
+                                </button>
+                            </div>
+                            <div id="routeAlternativesList" class="route-alternatives-list"></div>
+                            <div id="turnByTurnDrawer" class="directions-drawer hidden"></div>
+                        </div>
 
                         <!-- Distance Result Banner -->
                         <div id="distanceBanner" class="distance-banner hidden">
@@ -269,12 +303,12 @@
                                 <span class="value" id="distValue">0.0 km</span>
                             </div>
                             <div class="dist-stat">
-                                <span class="label">Est. Duration</span>
+                                <span class="label">Traffic ETA</span>
                                 <span class="value" id="durationValue">0 mins</span>
                             </div>
                             <div class="dist-stat">
-                                <span class="label">Routing Engine</span>
-                                <span class="value text-cyan" id="routingEngineValue">OSRM Engine API</span>
+                                <span class="label">Map Engine</span>
+                                <span class="value text-cyan" id="routingEngineValue">Google Routes</span>
                             </div>
                         </div>
 
@@ -338,15 +372,29 @@
                         </button>
                     </div>
 
-                    <!-- Right Panel: Live Leaflet Map -->
+                    <!-- Right Panel: Live Navigation Map (Google Maps / CarPlay Dark Mode) -->
                     <div class="map-panel glass-card">
                         <div class="map-header">
                             <div class="map-title">
-                                <i class="fa-solid fa-map-location-dot"></i> Live Route Navigation Map
+                                <i class="fa-solid fa-map-location-dot"></i> Live Navigation & Multi-Route Map
                             </div>
-                            <div class="map-status" id="mapStatusText">
-                                <span class="status-dot green"></span> OSRM Engine Connected
+                            <div class="map-controls-bar">
+                                <button type="button" id="btnToggleTraffic" class="map-ctrl-btn active" onclick="toggleTrafficLayer()" title="Toggle Live Traffic">
+                                    <i class="fa-solid fa-traffic-light"></i> Traffic
+                                </button>
+                                <select id="mapStyleSelect" class="map-style-select" onchange="changeMapVisualStyle(this.value)">
+                                    <option value="dark">CarPlay Dark</option>
+                                    <option value="roadmap">Day Street</option>
+                                    <option value="hybrid">Satellite Hybrid</option>
+                                </select>
+                                <div class="map-status" id="mapStatusText">
+                                    <span class="status-dot green"></span> Engine Ready
+                                </div>
                             </div>
+                        </div>
+                        <div id="mapPinBanner" class="map-pin-banner hidden">
+                            <i class="fa-solid fa-crosshairs fa-beat"></i> <span id="mapPinBannerText">Click anywhere on the map to place pin...</span>
+                            <button type="button" class="mini-action-btn" onclick="cancelMapPinMode()">Cancel</button>
                         </div>
                         <div id="map" class="map-container"></div>
                     </div>

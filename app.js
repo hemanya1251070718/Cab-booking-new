@@ -69,24 +69,59 @@ const INDIAN_CITY_DATA = {
 // State
 let currentUser = null;
 let currentEstimatedDistanceKm = 0;
-let selectedCabType = 'mini';
-let locationInputMode = 'preset';
+let selectedCabType = 'sedan';
 let currentMap = null;
 let pickupMarker = null;
 let dropMarker = null;
 let routePolyline = null;
 let taxiAnimatedMarker = null;
+
+// Hybrid Google Maps + Free Fallback State
+let googleMapsApiKey = '';
+let useGoogleMaps = false;
+let gMap = null;
+let gTrafficLayer = null;
+let trafficEnabled = true;
+let gPickupMarker = null;
+let gDropMarker = null;
+let gRoutePolylines = [];
+let gTaxiMarker = null;
+let lAltPolylines = [];
+let selectedPickupPlace = { name: "Shaniwar Wada, Pune", coords: [18.5196, 73.8553] };
+let selectedDropPlace = { name: "Pune International Airport", coords: [18.5822, 73.9197] };
+let computedRoutesList = [];
+let selectedRouteIndex = 0;
+let activePinMode = null; // 'pickup' | 'drop' | null
+let currentTileLayer = null;
+
+const CARPLAY_DARK_STYLES = [
+    { elementType: "geometry", stylers: [{ color: "#0f172a" }] },
+    { elementType: "labels.text.stroke", stylers: [{ color: "#0f172a" }] },
+    { elementType: "labels.text.fill", stylers: [{ color: "#94a3b8" }] },
+    { featureType: "administrative.locality", elementType: "labels.text.fill", stylers: [{ color: "#e2e8f0" }] },
+    { feature: "poi", elementType: "labels.text.fill", stylers: [{ color: "#64748b" }] },
+    { featureType: "poi.park", elementType: "geometry", stylers: [{ color: "#132a27" }] },
+    { featureType: "road", elementType: "geometry", stylers: [{ color: "#1e293b" }] },
+    { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#0b1120" }] },
+    { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#334155" }] },
+    { featureType: "road.highway", elementType: "geometry.stroke", stylers: [{ color: "#1e293b" }] },
+    { featureType: "road.highway", elementType: "labels.text.fill", stylers: [{ color: "#f8fafc" }] },
+    { featureType: "transit", elementType: "geometry", stylers: [{ color: "#1e293b" }] },
+    { featureType: "water", elementType: "geometry", stylers: [{ color: "#082f49" }] },
+    { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#38bdf8" }] }
+];
+
 let auditLogs = [
     { badge: 'user', category: 'C++ CORE', text: 'C++ Backend Engine connected. All SOLID OOP models active.', timestamp: new Date().toLocaleTimeString() }
 ];
 
-// Taxi Icon for Leaflet Map
-const taxiIcon = L.divIcon({
+// Taxi Icon for Leaflet Fallback Map
+const taxiIcon = (typeof L !== 'undefined') ? L.divIcon({
     className: 'taxi-marker-icon',
     html: '<i class="fa-solid fa-taxi" style="color: #f59e0b; font-size: 26px; text-shadow: 0 0 10px rgba(0,0,0,0.8);"></i>',
     iconSize: [30, 30],
     iconAnchor: [15, 15]
-});
+}) : null;
 
 // Toast notification helper
 function showToast(message, type = 'info') {
@@ -318,8 +353,8 @@ function switchTab(tabId) {
     const targetTab = document.getElementById(tabId);
     if (targetTab) targetTab.classList.add('active');
 
-    if (tabId === 'tab-book' && currentMap) {
-        setTimeout(() => currentMap.invalidateSize(), 200);
+    if (tabId === 'tab-book') {
+        setTimeout(() => resizeActiveMap(), 200);
     }
     if (tabId === 'tab-admin') {
         refreshAdminDashboard();
@@ -337,194 +372,790 @@ function switchAdminTab(subTabName) {
     document.getElementById('adminSectionFiles').classList.toggle('hidden', subTabName !== 'files');
 }
 
-// --- OPENSTREETMAP + LEAFLET INTEGRATION ---
+// ============================================================================
+// HYBRID UBER / APPLE CARPLAY MAP ENGINE
+// • Primary: Google Maps JS + Places API (New) + Routes API v2 (Live Traffic + Alternatives)
+// • Fallback: Leaflet Dark Matter + Photon Fuzzy Search + OSRM Alternatives (Zero-Key)
+// ============================================================================
 
-function toggleLocationInputMode(mode) {
-    locationInputMode = mode;
-    document.getElementById('presetLocationContainer').classList.toggle('hidden', mode !== 'preset');
-    document.getElementById('manualLocationContainer').classList.toggle('hidden', mode !== 'manual');
+async function initHybridMapEngine() {
+    renderHotspotChips('pune');
+    try {
+        const res = await fetch('/map_config.json');
+        if (res.ok) {
+            const cfg = await res.json();
+            if (cfg && cfg.googleMapsApiKey && cfg.googleMapsApiKey !== 'YOUR_GOOGLE_MAPS_API_KEY_HERE') {
+                googleMapsApiKey = cfg.googleMapsApiKey.trim();
+                useGoogleMaps = true;
+                loadGoogleMapsScript(googleMapsApiKey);
+                return;
+            }
+        }
+    } catch (e) {
+        console.warn("map_config.json not found, using Free OpenStreetMap/Photon/OSRM fallback.");
+    }
+    initLeafletFallbackMap();
 }
 
-function initMap() {
-    const city = INDIAN_CITY_DATA.pune;
-    // Initialize Leaflet map with OpenStreetMap tiles
-    currentMap = L.map('map').setView(city.center, 12);
+function loadGoogleMapsScript(apiKey) {
+    const badge = document.getElementById('mapProviderBadge');
+    if (badge) badge.innerText = 'Google Maps + Live Traffic';
+    const statusEl = document.getElementById('mapStatusText');
+    if (statusEl) statusEl.innerHTML = '<span class="status-dot green"></span> Google Maps Live';
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    window.onGoogleMapsReady = function () {
+        const city = INDIAN_CITY_DATA.pune;
+        const mapEl = document.getElementById('map');
+        if (!mapEl) return;
+
+        gMap = new google.maps.Map(mapEl, {
+            center: { lat: city.center[0], lng: city.center[1] },
+            zoom: 12,
+            styles: CARPLAY_DARK_STYLES,
+            disableDefaultUI: false,
+            zoomControl: true,
+            mapTypeControl: false,
+            streetViewControl: false,
+            fullscreenControl: true
+        });
+
+        gTrafficLayer = new google.maps.TrafficLayer();
+        if (trafficEnabled) {
+            gTrafficLayer.setMap(gMap);
+        }
+
+        gMap.addListener('click', (e) => {
+            if (activePinMode) {
+                handleMapClickPin(e.latLng.lat(), e.latLng.lng(), activePinMode);
+            }
+        });
+
+        updateMapMarkersOnly();
+        logAudit('user', 'Google Maps JS + Places (New) + Routes API v2 connected (CarPlay Dark Mode).');
+    };
+
+    const script = document.createElement('script');
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=geometry,places&callback=onGoogleMapsReady`;
+    script.async = true;
+    script.defer = true;
+    script.onerror = () => {
+        console.warn("Google Maps JS failed to load, switching to Leaflet fallback.");
+        useGoogleMaps = false;
+        initLeafletFallbackMap();
+    };
+    document.head.appendChild(script);
+}
+
+function initLeafletFallbackMap() {
+    useGoogleMaps = false;
+    const badge = document.getElementById('mapProviderBadge');
+    if (badge) badge.innerText = 'Photon Fuzzy + OSRM Free';
+    const statusEl = document.getElementById('mapStatusText');
+    if (statusEl) statusEl.innerHTML = '<span class="status-dot green"></span> OSM + Photon Ready';
+
+    const city = INDIAN_CITY_DATA.pune;
+    currentMap = L.map('map').setView(city.center, 12);
+    currentTileLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
         maxZoom: 19
     }).addTo(currentMap);
+
+    currentMap.on('click', (e) => {
+        if (activePinMode) {
+            handleMapClickPin(e.latlng.lat, e.latlng.lng, activePinMode);
+        }
+    });
+
+    updateMapMarkersOnly();
+}
+
+function resizeActiveMap() {
+    if (useGoogleMaps && gMap) {
+        google.maps.event.trigger(gMap, 'resize');
+        if (selectedPickupPlace) {
+            gMap.panTo({ lat: selectedPickupPlace.coords[0], lng: selectedPickupPlace.coords[1] });
+        }
+    } else if (currentMap) {
+        currentMap.invalidateSize();
+    }
+}
+
+function changeMapVisualStyle(style) {
+    if (useGoogleMaps && gMap) {
+        if (style === 'dark') {
+            gMap.setMapTypeId('roadmap');
+            gMap.setOptions({ styles: CARPLAY_DARK_STYLES });
+        } else if (style === 'roadmap') {
+            gMap.setMapTypeId('roadmap');
+            gMap.setOptions({ styles: [] });
+        } else if (style === 'hybrid') {
+            gMap.setMapTypeId('hybrid');
+        }
+    } else if (currentMap && currentTileLayer) {
+        currentMap.removeLayer(currentTileLayer);
+        let tileUrl = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+        if (style === 'roadmap') tileUrl = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+        if (style === 'hybrid') tileUrl = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+        currentTileLayer = L.tileLayer(tileUrl, { maxZoom: 19 }).addTo(currentMap);
+    }
+}
+
+function toggleTrafficLayer() {
+    trafficEnabled = !trafficEnabled;
+    const btn = document.getElementById('btnToggleTraffic');
+    if (btn) btn.classList.toggle('active', trafficEnabled);
+
+    if (useGoogleMaps && gTrafficLayer && gMap) {
+        gTrafficLayer.setMap(trafficEnabled ? gMap : null);
+        showToast(trafficEnabled ? "Live Google Traffic Layer ON" : "Live Traffic Layer OFF", "info");
+    } else {
+        showToast("Live Traffic Layer requires Google Maps mode.", "info");
+    }
 }
 
 function setupCitySelectors() {
     const citySelect = document.getElementById('cityPreset');
-    const pickupSelect = document.getElementById('pickupSelect');
-    const dropSelect = document.getElementById('dropSelect');
-
-    function updateLocations(cityName) {
-        const cityInfo = INDIAN_CITY_DATA[cityName];
-        pickupSelect.innerHTML = '';
-        dropSelect.innerHTML = '';
-
-        let index = 0;
-        for (const locName in cityInfo.locations) {
-            const opt1 = new Option(locName, locName);
-            const opt2 = new Option(locName, locName);
-            pickupSelect.add(opt1);
-            dropSelect.add(opt2);
-            if (index === 1) opt2.selected = true;
-            index++;
-        }
-
-        currentMap.setView(cityInfo.center, 12);
-    }
+    if (!citySelect) return;
 
     citySelect.addEventListener('change', (e) => {
-        updateLocations(e.target.value);
-    });
+        const cityKey = e.target.value;
+        const cityInfo = INDIAN_CITY_DATA[cityKey];
+        if (!cityInfo) return;
 
-    updateLocations('pune');
+        renderHotspotChips(cityKey);
+        const locKeys = Object.keys(cityInfo.locations);
+        if (locKeys.length >= 2) {
+            selectedPickupPlace = { name: locKeys[0], coords: cityInfo.locations[locKeys[0]] };
+            selectedDropPlace = { name: locKeys[1], coords: cityInfo.locations[locKeys[1]] };
+            document.getElementById('pickupSearchInput').value = locKeys[0];
+            document.getElementById('dropSearchInput').value = locKeys[1];
+        }
+
+        if (useGoogleMaps && gMap) {
+            gMap.setCenter({ lat: cityInfo.center[0], lng: cityInfo.center[1] });
+            gMap.setZoom(12);
+        } else if (currentMap) {
+            currentMap.setView(cityInfo.center, 12);
+        }
+        updateMapMarkersOnly();
+    });
 }
 
-// OpenStreetMap Nominatim Geocoding API for custom typed addresses
-async function geocodeAddress(address, cityName) {
-    const trimmed = address.trim();
-    if (!trimmed) return null;
+function renderHotspotChips(cityKey) {
+    const container = document.getElementById('hotspotChipsContainer');
+    const cityInfo = INDIAN_CITY_DATA[cityKey] || INDIAN_CITY_DATA.pune;
+    if (!container) return;
 
-    const cityInfo = Object.values(INDIAN_CITY_DATA).find(c => c.name.toLowerCase() === cityName.toLowerCase()) || INDIAN_CITY_DATA.pune;
-    if (cityInfo.locations && cityInfo.locations[trimmed]) {
-        return { coords: cityInfo.locations[trimmed], displayName: trimmed, source: 'Preset Coordinates' };
+    const puneExtra = cityKey === 'pune' ? {
+        "VIT Pune, Kondhwa": [18.4597, 73.8844],
+        "Swargate Bus Stand": [18.5018, 73.8636],
+        ...cityInfo.locations
+    } : cityInfo.locations;
+
+    const entries = Object.entries(puneExtra).slice(0, 6);
+    container.innerHTML = entries.map(([name, coords]) => `
+        <button type="button" class="hotspot-chip" onclick="applyQuickHotspot('${name.replace(/'/g, "\\'")}', ${coords[0]}, ${coords[1]})">
+            <i class="fa-solid fa-location-dot text-cyan"></i> ${name.split(',')[0]}
+        </button>
+    `).join('');
+}
+
+function applyQuickHotspot(name, lat, lng) {
+    const dropInput = document.getElementById('dropSearchInput');
+    const pickupInput = document.getElementById('pickupSearchInput');
+    if (!pickupInput.value.trim()) {
+        selectedPickupPlace = { name, coords: [lat, lng] };
+        pickupInput.value = name;
+    } else {
+        selectedDropPlace = { name, coords: [lat, lng] };
+        dropInput.value = name;
+    }
+    updateMapMarkersOnly();
+    showToast(`Selected: ${name}`, "info");
+}
+
+function clearSearchInput(target) {
+    if (target === 'pickup') {
+        document.getElementById('pickupSearchInput').value = '';
+        selectedPickupPlace = null;
+        document.getElementById('pickupAutocompleteList').classList.add('hidden');
+        document.getElementById('pickupSearchInput').focus();
+    } else {
+        document.getElementById('dropSearchInput').value = '';
+        selectedDropPlace = null;
+        document.getElementById('dropAutocompleteList').classList.add('hidden');
+        document.getElementById('dropSearchInput').focus();
+    }
+}
+
+function swapPickupAndDrop() {
+    const pIn = document.getElementById('pickupSearchInput');
+    const dIn = document.getElementById('dropSearchInput');
+    const tempVal = pIn.value;
+    pIn.value = dIn.value;
+    dIn.value = tempVal;
+
+    const tempPlace = selectedPickupPlace;
+    selectedPickupPlace = selectedDropPlace;
+    selectedDropPlace = tempPlace;
+
+    updateMapMarkersOnly();
+    if (selectedPickupPlace && selectedDropPlace) {
+        calculateOSRMRoute();
+    }
+}
+
+function activateMapPinMode(target) {
+    activePinMode = target;
+    document.getElementById('mapPinBanner').classList.remove('hidden');
+    document.getElementById('mapPinBannerText').innerText =
+        `Click anywhere on the map to set ${target === 'pickup' ? 'PICKUP' : 'DROPOFF'} location...`;
+    document.getElementById('btnPinPickup').classList.toggle('active', target === 'pickup');
+    document.getElementById('btnPinDrop').classList.toggle('active', target === 'drop');
+    if (useGoogleMaps && gMap) gMap.setOptions({ draggableCursor: 'crosshair' });
+}
+
+function cancelMapPinMode() {
+    activePinMode = null;
+    document.getElementById('mapPinBanner').classList.add('hidden');
+    document.getElementById('btnPinPickup').classList.remove('active');
+    document.getElementById('btnPinDrop').classList.remove('active');
+    if (useGoogleMaps && gMap) gMap.setOptions({ draggableCursor: null });
+}
+
+async function handleMapClickPin(lat, lng, target) {
+    cancelMapPinMode();
+    let label = `Pinned (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+
+    try {
+        const revRes = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
+        if (revRes.ok) {
+            const revData = await revRes.json();
+            if (revData && revData.display_name) {
+                label = revData.display_name.split(',').slice(0, 3).join(', ');
+            }
+        }
+    } catch (e) { /* keep coordinate label */ }
+
+    if (target === 'pickup') {
+        selectedPickupPlace = { name: label, coords: [lat, lng] };
+        document.getElementById('pickupSearchInput').value = label;
+    } else {
+        selectedDropPlace = { name: label, coords: [lat, lng] };
+        document.getElementById('dropSearchInput').value = label;
+    }
+    updateMapMarkersOnly();
+    showToast(`${target === 'pickup' ? 'Pickup' : 'Dropoff'} pinned: ${label}`, "success");
+}
+
+function useCurrentGPSLocation() {
+    if (!navigator.geolocation) {
+        showToast("Browser GPS geolocation is unavailable.", "warning");
+        return;
+    }
+    showToast("Detecting current GPS coordinates...", "info");
+    navigator.geolocation.getCurrentPosition(
+        (pos) => handleMapClickPin(pos.coords.latitude, pos.coords.longitude, 'pickup'),
+        () => showToast("GPS permission denied. Type or pin your location.", "warning"),
+        { timeout: 6000 }
+    );
+}
+
+// --- UBER-STYLE FUZZY AUTOCOMPLETE (Google Places v1 + Photon Fallback) ---
+function setupAutocompleteInputs() {
+    const bindInput = (inputId, listId, target) => {
+        const inputEl = document.getElementById(inputId);
+        const listEl = document.getElementById(listId);
+        if (!inputEl || !listEl) return;
+
+        let debounceTimer = null;
+        inputEl.addEventListener('input', () => {
+            if (target === 'pickup') selectedPickupPlace = null;
+            else selectedDropPlace = null;
+
+            const q = inputEl.value.trim();
+            clearTimeout(debounceTimer);
+            if (q.length < 2) {
+                listEl.classList.add('hidden');
+                return;
+            }
+            debounceTimer = setTimeout(() => fetchAutocompleteSuggestions(q, target), 240);
+        });
+    };
+
+    bindInput('pickupSearchInput', 'pickupAutocompleteList', 'pickup');
+    bindInput('dropSearchInput', 'dropAutocompleteList', 'drop');
+
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('.autocomplete-wrapper')) {
+            document.getElementById('pickupAutocompleteList')?.classList.add('hidden');
+            document.getElementById('dropAutocompleteList')?.classList.add('hidden');
+        }
+    });
+}
+
+async function fetchAutocompleteSuggestions(query, target) {
+    const cityKey = document.getElementById('cityPreset')?.value || 'pune';
+    const cityInfo = INDIAN_CITY_DATA[cityKey] || INDIAN_CITY_DATA.pune;
+    let items = [];
+
+    if (useGoogleMaps && googleMapsApiKey) {
+        try {
+            const res = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Goog-Api-Key': googleMapsApiKey
+                },
+                body: JSON.stringify({
+                    input: query,
+                    locationBias: {
+                        circle: {
+                            center: { latitude: cityInfo.center[0], longitude: cityInfo.center[1] },
+                            radius: 40000.0
+                        }
+                    },
+                    includedRegionCodes: ["in"]
+                })
+            });
+            if (res.ok) {
+                const data = await res.json();
+                items = (data.suggestions || []).slice(0, 6).map(s => {
+                    const p = s.placePrediction;
+                    return {
+                        provider: 'google',
+                        placeId: p.placeId,
+                        title: p.structuredFormat?.mainText?.text || p.text?.text || '',
+                        subtitle: p.structuredFormat?.secondaryText?.text || p.text?.text || '',
+                        fullName: p.text?.text || ''
+                    };
+                });
+            }
+        } catch (e) {
+            console.warn("Google Places Autocomplete error, falling back to Photon:", e);
+        }
+    }
+
+    if (items.length === 0) {
+        try {
+            const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&lat=${cityInfo.center[0]}&lon=${cityInfo.center[1]}&limit=6`;
+            const res = await fetch(url);
+            if (res.ok) {
+                const data = await res.json();
+                items = (data.features || []).map(f => {
+                    const props = f.properties || {};
+                    const coords = f.geometry?.coordinates || [cityInfo.center[1], cityInfo.center[0]];
+                    const title = props.name || props.street || query;
+                    const sub = [props.street, props.district, props.city || cityInfo.name, props.state].filter(Boolean).join(', ');
+                    return {
+                        provider: 'photon',
+                        title: title,
+                        subtitle: sub,
+                        fullName: sub ? `${title}, ${props.city || cityInfo.name}` : title,
+                        coords: [coords[1], coords[0]]
+                    };
+                });
+            }
+        } catch (e) {
+            console.warn("Photon autocomplete error:", e);
+        }
+    }
+
+    renderAutocompleteDropdown(items, target);
+}
+
+function renderAutocompleteDropdown(items, target) {
+    const listId = target === 'pickup' ? 'pickupAutocompleteList' : 'dropAutocompleteList';
+    const listEl = document.getElementById(listId);
+    if (!listEl) return;
+
+    if (!items || items.length === 0) {
+        listEl.classList.add('hidden');
+        return;
+    }
+
+    listEl.innerHTML = '';
+    items.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'autocomplete-item';
+        row.innerHTML = `
+            <i class="fa-solid fa-location-dot"></i>
+            <div>
+                <div class="autocomplete-title">${item.title}</div>
+                <div class="autocomplete-sub">${item.subtitle}</div>
+            </div>
+        `;
+        row.addEventListener('click', () => selectAutocompleteItem(item, target));
+        listEl.appendChild(row);
+    });
+    listEl.classList.remove('hidden');
+}
+
+async function selectAutocompleteItem(item, target) {
+    const inputId = target === 'pickup' ? 'pickupSearchInput' : 'dropSearchInput';
+    const listId = target === 'pickup' ? 'pickupAutocompleteList' : 'dropAutocompleteList';
+    document.getElementById(listId).classList.add('hidden');
+    document.getElementById(inputId).value = item.fullName || item.title;
+
+    let coords = item.coords || null;
+    let displayName = item.title;
+
+    if (item.provider === 'google' && item.placeId) {
+        try {
+            const detRes = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(item.placeId)}`, {
+                method: 'GET',
+                headers: {
+                    'X-Goog-Api-Key': googleMapsApiKey,
+                    'X-Goog-FieldMask': 'id,displayName,formattedAddress,location'
+                }
+            });
+            if (detRes.ok) {
+                const det = await detRes.json();
+                if (det.location) {
+                    coords = [det.location.latitude, det.location.longitude];
+                    displayName = det.displayName?.text || item.title;
+                }
+            }
+        } catch (e) {
+            console.warn("Google Place Details lookup failed:", e);
+        }
+    }
+
+    if (coords) {
+        const placeObj = { name: `${displayName}`, coords };
+        if (target === 'pickup') selectedPickupPlace = placeObj;
+        else selectedDropPlace = placeObj;
+        updateMapMarkersOnly();
+    }
+}
+
+async function resolveTypedAddress(text, cityInfo) {
+    if (useGoogleMaps && googleMapsApiKey) {
+        try {
+            const autoRes = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': googleMapsApiKey },
+                body: JSON.stringify({
+                    input: text,
+                    locationBias: { circle: { center: { latitude: cityInfo.center[0], longitude: cityInfo.center[1] }, radius: 40000.0 } },
+                    includedRegionCodes: ["in"]
+                })
+            });
+            if (autoRes.ok) {
+                const data = await autoRes.json();
+                const first = data.suggestions?.[0]?.placePrediction;
+                if (first?.placeId) {
+                    const detRes = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(first.placeId)}`, {
+                        headers: { 'X-Goog-Api-Key': googleMapsApiKey, 'X-Goog-FieldMask': 'displayName,location' }
+                    });
+                    if (detRes.ok) {
+                        const det = await detRes.json();
+                        if (det.location) {
+                            return { name: det.displayName?.text || text, coords: [det.location.latitude, det.location.longitude] };
+                        }
+                    }
+                }
+            }
+        } catch (e) { /* fallback to Photon/Nominatim */ }
     }
 
     try {
-        const query = encodeURIComponent(`${trimmed}, ${cityInfo.name}, India`);
-        const url = `https://nominatim.openstreetmap.org/search?format=json&q=${query}&countrycodes=in&limit=1&addressdetails=1`;
-        const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(text + ', ' + cityInfo.name)}&lat=${cityInfo.center[0]}&lon=${cityInfo.center[1]}&limit=1`;
+        const res = await fetch(url);
         if (res.ok) {
-            const results = await res.json();
-            if (results && results.length > 0) {
-                const lat = parseFloat(results[0].lat);
-                const lon = parseFloat(results[0].lon);
-                if (!isNaN(lat) && !isNaN(lon)) {
-                    return {
-                        coords: [lat, lon],
-                        displayName: results[0].display_name.split(',').slice(0, 3).join(', '),
-                        source: 'OpenStreetMap Nominatim'
-                    };
-                }
+            const data = await res.json();
+            if (data.features?.length > 0) {
+                const f = data.features[0];
+                return { name: f.properties?.name || text, coords: [f.geometry.coordinates[1], f.geometry.coordinates[0]] };
             }
         }
-    } catch (e) {
-        console.warn("Nominatim Geocoding lookup error:", e);
-    }
-
-    return {
-        coords: cityInfo.center,
-        displayName: `${trimmed} (${cityInfo.name})`,
-        source: 'City Center'
-    };
+    } catch (e) {}
+    return { name: text, coords: cityInfo.center };
 }
 
-// Route Calculation: OpenStreetMap + Leaflet + C++ Fare Engine
-async function calculateOSRMRoute() {
-    const cityName = document.getElementById('cityPreset').value;
-    const cityInfo = INDIAN_CITY_DATA[cityName];
+function updateMapMarkersOnly() {
+    if (useGoogleMaps && gMap) {
+        if (gPickupMarker) gPickupMarker.setMap(null);
+        if (gDropMarker) gDropMarker.setMap(null);
 
-    let pickupName = "";
-    let dropName = "";
-    let pickupCoords = null;
-    let dropCoords = null;
-    let pickupGeoSource = 'Preset Coordinates';
-
-    if (locationInputMode === 'preset') {
-        pickupName = document.getElementById('pickupSelect').value;
-        dropName = document.getElementById('dropSelect').value;
-        pickupCoords = cityInfo.locations[pickupName];
-        dropCoords = cityInfo.locations[dropName];
-    } else {
-        pickupName = document.getElementById('pickupManualInput').value.trim();
-        dropName = document.getElementById('dropManualInput').value.trim();
-
-        if (!pickupName || !dropName) {
-            showToast("Please type both pickup and dropoff addresses!", "warning");
-            return;
+        if (selectedPickupPlace) {
+            gPickupMarker = new google.maps.Marker({
+                position: { lat: selectedPickupPlace.coords[0], lng: selectedPickupPlace.coords[1] },
+                map: gMap,
+                title: `Pickup: ${selectedPickupPlace.name}`,
+                label: { text: "A", color: "#fff", fontWeight: "bold" },
+                icon: { path: google.maps.SymbolPath.CIRCLE, scale: 10, fillColor: "#10b981", fillOpacity: 1, strokeColor: "#ffffff", strokeWeight: 2 }
+            });
+            gMap.panTo({ lat: selectedPickupPlace.coords[0], lng: selectedPickupPlace.coords[1] });
         }
+        if (selectedDropPlace) {
+            gDropMarker = new google.maps.Marker({
+                position: { lat: selectedDropPlace.coords[0], lng: selectedDropPlace.coords[1] },
+                map: gMap,
+                title: `Dropoff: ${selectedDropPlace.name}`,
+                label: { text: "B", color: "#fff", fontWeight: "bold" },
+                icon: { path: google.maps.SymbolPath.CIRCLE, scale: 10, fillColor: "#ef4444", fillOpacity: 1, strokeColor: "#ffffff", strokeWeight: 2 }
+            });
+        }
+    } else if (currentMap) {
+        if (pickupMarker) currentMap.removeLayer(pickupMarker);
+        if (dropMarker) currentMap.removeLayer(dropMarker);
 
-        showToast("Resolving GPS coordinates via OpenStreetMap Nominatim...", "info");
-        const [pickupGeo, dropGeo] = await Promise.all([
-            geocodeAddress(pickupName, cityInfo.name),
-            geocodeAddress(dropName, cityInfo.name)
-        ]);
-
-        pickupCoords = pickupGeo ? pickupGeo.coords : cityInfo.center;
-        dropCoords = dropGeo ? dropGeo.coords : cityInfo.center;
-        pickupGeoSource = pickupGeo ? pickupGeo.source : 'OpenStreetMap';
+        if (selectedPickupPlace) {
+            pickupMarker = L.marker(selectedPickupPlace.coords).addTo(currentMap).bindPopup(`<b>Pickup:</b> ${selectedPickupPlace.name}`);
+            currentMap.panTo(selectedPickupPlace.coords);
+        }
+        if (selectedDropPlace) {
+            dropMarker = L.marker(selectedDropPlace.coords).addTo(currentMap).bindPopup(`<b>Dropoff:</b> ${selectedDropPlace.name}`);
+        }
     }
+}
 
-    if (pickupName === dropName) {
-        showToast("Pickup and Dropoff locations must be different!", "warning");
+// --- MULTI-ROUTE CALCULATION (Google Routes v2 Alternatives + OSRM Alternatives) ---
+async function calculateOSRMRoute() {
+    const cityKey = document.getElementById('cityPreset')?.value || 'pune';
+    const cityInfo = INDIAN_CITY_DATA[cityKey] || INDIAN_CITY_DATA.pune;
+
+    const pickupText = document.getElementById('pickupSearchInput').value.trim();
+    const dropText = document.getElementById('dropSearchInput').value.trim();
+
+    if (!pickupText || !dropText) {
+        showToast("Please enter both Pickup and Dropoff locations!", "warning");
         return;
     }
 
     const calcBtn = document.getElementById('btnEstimateDistance');
     const originalBtnText = calcBtn.innerHTML;
     calcBtn.disabled = true;
-    calcBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Calculating Route & Fares in C++...`;
-
-    // Fetch driving route polyline from OSRM / OpenStreetMap
-    const url = `https://router.project-osrm.org/route/v1/driving/${pickupCoords[1]},${pickupCoords[0]};${dropCoords[1]},${dropCoords[0]}?overview=full&geometries=geojson`;
+    calcBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Computing All Routes & Live Traffic...`;
 
     try {
-        const res = await fetch(url);
-        const data = await res.json();
+        if (!selectedPickupPlace) selectedPickupPlace = await resolveTypedAddress(pickupText, cityInfo);
+        if (!selectedDropPlace) selectedDropPlace = await resolveTypedAddress(dropText, cityInfo);
 
-        if (data.code === 'Ok' && data.routes.length > 0) {
-            const route = data.routes[0];
-            currentEstimatedDistanceKm = (route.distance / 1000).toFixed(1);
-            const durationMins = Math.round(route.duration / 60);
+        const pCoords = selectedPickupPlace.coords;
+        const dCoords = selectedDropPlace.coords;
 
-            document.getElementById('distValue').innerText = `${currentEstimatedDistanceKm} km`;
-            document.getElementById('durationValue').innerText = `${durationMins} mins`;
-            document.getElementById('routingEngineValue').innerText = `OpenStreetMap + Leaflet`;
-            document.getElementById('distanceBanner').classList.remove('hidden');
-
-            const routeCoordinates = route.geometry.coordinates.map(coord => [coord[1], coord[0]]);
-
-            if (routePolyline) currentMap.removeLayer(routePolyline);
-            if (pickupMarker) currentMap.removeLayer(pickupMarker);
-            if (dropMarker) currentMap.removeLayer(dropMarker);
-
-            pickupMarker = L.marker(pickupCoords).addTo(currentMap).bindPopup(`<b>Pickup:</b> ${pickupName}`).openPopup();
-            dropMarker = L.marker(dropCoords).addTo(currentMap).bindPopup(`<b>Drop:</b> ${dropName}`);
-
-            routePolyline = L.polyline(routeCoordinates, { color: '#3b82f6', weight: 5, opacity: 0.85 }).addTo(currentMap);
-            currentMap.fitBounds(routePolyline.getBounds(), { padding: [50, 50] });
-
-            window.activeRouteCoords = routeCoordinates;
-            window.activeRouteLocations = { pickup: pickupName, drop: dropName };
-
-            // C++ Polymorphic Fare Calculation (Open-Closed Principle)
-            await updateFareCardsFromCpp(currentEstimatedDistanceKm);
-
-            document.getElementById('btnConfirmBooking').disabled = false;
-            showToast(`Route mapped via Leaflet: ${currentEstimatedDistanceKm} km`, "success");
-        } else {
-            throw new Error("Route calculation fallback");
+        if (pCoords[0] === dCoords[0] && pCoords[1] === dCoords[1]) {
+            showToast("Pickup and Dropoff locations must be different!", "warning");
+            return;
         }
-    } catch (err) {
-        console.warn("Using straight-line Haversine distance fallback:", err);
-        const dist = haversineDistance(pickupCoords, dropCoords).toFixed(1);
-        currentEstimatedDistanceKm = dist;
-        document.getElementById('distValue').innerText = `${dist} km (Est)`;
-        document.getElementById('durationValue').innerText = `${Math.round(dist * 2)} mins`;
-        document.getElementById('routingEngineValue').innerText = 'OpenStreetMap (Haversine)';
-        document.getElementById('distanceBanner').classList.remove('hidden');
-        window.activeRouteLocations = { pickup: pickupName, drop: dropName };
-        await updateFareCardsFromCpp(dist);
-        document.getElementById('btnConfirmBooking').disabled = false;
+
+        let routes = [];
+        let engineLabel = 'OSRM Multi-Route';
+
+        if (useGoogleMaps && googleMapsApiKey) {
+            try {
+                const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Goog-Api-Key': googleMapsApiKey,
+                        'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.description,routes.routeLabels,routes.polyline.encodedPolyline,routes.legs.steps.navigationInstruction,routes.legs.steps.distanceMeters'
+                    },
+                    body: JSON.stringify({
+                        origin: { location: { latLng: { latitude: pCoords[0], longitude: pCoords[1] } } },
+                        destination: { location: { latLng: { latitude: dCoords[0], longitude: dCoords[1] } } },
+                        travelMode: "DRIVE",
+                        routingPreference: "TRAFFIC_AWARE",
+                        computeAlternativeRoutes: true,
+                        languageCode: "en-US",
+                        units: "METRIC"
+                    })
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.routes && data.routes.length > 0) {
+                        engineLabel = 'Google Routes (Traffic)';
+                        routes = data.routes.map((r, idx) => {
+                            const durSec = parseInt((r.duration || '0s').replace('s', ''), 10) || 60;
+                            const distKm = (r.distanceMeters || 1000) / 1000.0;
+                            const decoded = google.maps.geometry.encoding.decodePath(r.polyline.encodedPolyline);
+                            const coords = decoded.map(pt => [pt.lat(), pt.lng()]);
+                            const steps = (r.legs?.[0]?.steps || []).map(st => ({
+                                text: st.navigationInstruction?.instructions || 'Continue along road',
+                                dist: st.distanceMeters ? `${(st.distanceMeters / 1000).toFixed(2)} km` : ''
+                            }));
+                            return {
+                                index: idx,
+                                description: r.description || `Route ${idx + 1}`,
+                                distanceKm: distKm,
+                                durationMins: Math.max(1, Math.round(durSec / 60)),
+                                coords,
+                                steps
+                            };
+                        });
+                    }
+                }
+            } catch (e) {
+                console.warn("Google Routes v2 error, falling back to OSRM:", e);
+            }
+        }
+
+        if (routes.length === 0) {
+            const url = `https://router.project-osrm.org/route/v1/driving/${pCoords[1]},${pCoords[0]};${dCoords[1]},${dCoords[0]}?overview=full&geometries=geojson&alternatives=3&steps=true`;
+            const res = await fetch(url);
+            const data = await res.json();
+            if (data.code === 'Ok' && data.routes.length > 0) {
+                routes = data.routes.map((r, idx) => {
+                    const coords = r.geometry.coordinates.map(c => [c[1], c[0]]);
+                    const steps = (r.legs?.[0]?.steps || []).slice(0, 20).map(st => ({
+                        text: `${st.maneuver?.type || 'Go'} ${st.name ? 'onto ' + st.name : ''}`.trim(),
+                        dist: `${(st.distance / 1000).toFixed(2)} km`
+                    }));
+                    return {
+                        index: idx,
+                        description: r.legs?.[0]?.summary || `Route Option ${idx + 1}`,
+                        distanceKm: r.distance / 1000.0,
+                        durationMins: Math.max(1, Math.round(r.duration / 60)),
+                        coords,
+                        steps
+                    };
+                });
+            }
+        }
+
+        if (routes.length === 0) {
+            const dist = haversineDistance(pCoords, dCoords);
+            routes = [{
+                index: 0,
+                description: 'Direct Route',
+                distanceKm: dist,
+                durationMins: Math.max(2, Math.round(dist * 2.2)),
+                coords: [pCoords, dCoords],
+                steps: [{ text: `Direct travel from ${selectedPickupPlace.name} to ${selectedDropPlace.name}`, dist: `${dist.toFixed(1)} km` }]
+            }];
+            engineLabel = 'Haversine Fallback';
+        }
+
+        // Tag Shortest, Fastest, and Longest/Alternate paths
+        const minDist = Math.min(...routes.map(r => r.distanceKm));
+        const maxDist = Math.max(...routes.map(r => r.distanceKm));
+        const minDur = Math.min(...routes.map(r => r.durationMins));
+
+        routes.forEach(r => {
+            r.tags = [];
+            if (Math.abs(r.durationMins - minDur) < 0.01) r.tags.push({ cls: 'fastest', label: '⚡ FASTEST' });
+            if (Math.abs(r.distanceKm - minDist) < 0.05) r.tags.push({ cls: 'shortest', label: '📏 SHORTEST' });
+            if (routes.length > 1 && Math.abs(r.distanceKm - maxDist) < 0.05 && maxDist > minDist + 0.2) {
+                r.tags.push({ cls: 'longest', label: '🛣️ LONGER ALT' });
+            }
+        });
+
+        computedRoutesList = routes;
+        window.activeRouteLocations = { pickup: selectedPickupPlace.name, drop: selectedDropPlace.name };
+        document.getElementById('routingEngineValue').innerText = engineLabel;
+        document.getElementById('routeAlternativesContainer').classList.remove('hidden');
+
+        await selectRouteOption(0);
+        showToast(`Found ${routes.length} route${routes.length > 1 ? 's' : ''}! Click any route to compare fares.`, "success");
     } finally {
         calcBtn.disabled = false;
         calcBtn.innerHTML = originalBtnText;
+    }
+}
+
+async function selectRouteOption(idx) {
+    if (!computedRoutesList || !computedRoutesList[idx]) return;
+    selectedRouteIndex = idx;
+    const activeRoute = computedRoutesList[idx];
+
+    currentEstimatedDistanceKm = activeRoute.distanceKm.toFixed(1);
+    document.getElementById('distValue').innerText = `${currentEstimatedDistanceKm} km`;
+    document.getElementById('durationValue').innerText = `${activeRoute.durationMins} mins`;
+    document.getElementById('distanceBanner').classList.remove('hidden');
+    window.activeRouteCoords = activeRoute.coords;
+
+    renderRouteAlternativeCards();
+    renderTurnByTurnSteps(activeRoute.steps);
+    drawAllRoutesOnMap(idx);
+    await updateFareCardsFromCpp(currentEstimatedDistanceKm);
+    document.getElementById('btnConfirmBooking').disabled = false;
+}
+
+function renderRouteAlternativeCards() {
+    const listEl = document.getElementById('routeAlternativesList');
+    if (!listEl) return;
+
+    listEl.innerHTML = computedRoutesList.map((r, i) => `
+        <div class="route-option-card ${i === selectedRouteIndex ? 'active' : ''}" onclick="selectRouteOption(${i})">
+            <div class="route-option-meta">
+                <div class="route-via">via ${r.description}</div>
+                <div class="route-badges">
+                    ${r.tags.map(t => `<span class="route-tag ${t.cls}">${t.label}</span>`).join('')}
+                </div>
+            </div>
+            <div class="route-option-stats">
+                <strong>${r.distanceKm.toFixed(1)} km</strong>
+                <span>${r.durationMins} mins</span>
+            </div>
+        </div>
+    `).join('');
+}
+
+function renderTurnByTurnSteps(steps) {
+    const drawer = document.getElementById('turnByTurnDrawer');
+    if (!drawer) return;
+    if (!steps || steps.length === 0) {
+        drawer.innerHTML = '<div class="dir-step"><span>Follow highlighted route to destination</span></div>';
+        return;
+    }
+    drawer.innerHTML = steps.map((s, i) => `
+        <div class="dir-step">
+            <span><strong>${i + 1}.</strong> ${s.text}</span>
+            <span class="text-cyan">${s.dist}</span>
+        </div>
+    `).join('');
+}
+
+function toggleTurnByTurnDrawer() {
+    document.getElementById('turnByTurnDrawer')?.classList.toggle('hidden');
+}
+
+function drawAllRoutesOnMap(activeIdx) {
+    updateMapMarkersOnly();
+
+    if (useGoogleMaps && gMap) {
+        gRoutePolylines.forEach(p => p.setMap(null));
+        gRoutePolylines = [];
+        const bounds = new google.maps.LatLngBounds();
+
+        computedRoutesList.forEach((r, idx) => {
+            const isSelected = idx === activeIdx;
+            const path = r.coords.map(c => ({ lat: c[0], lng: c[1] }));
+            path.forEach(pt => bounds.extend(pt));
+
+            const poly = new google.maps.Polyline({
+                path,
+                geodesic: true,
+                strokeColor: isSelected ? '#3b82f6' : '#64748b',
+                strokeOpacity: isSelected ? 0.95 : 0.55,
+                strokeWeight: isSelected ? 6 : 4,
+                zIndex: isSelected ? 20 : 5,
+                map: gMap
+            });
+            poly.addListener('click', () => selectRouteOption(idx));
+            gRoutePolylines.push(poly);
+        });
+        gMap.fitBounds(bounds, { top: 50, right: 50, bottom: 50, left: 50 });
+    } else if (currentMap) {
+        if (routePolyline) currentMap.removeLayer(routePolyline);
+        lAltPolylines.forEach(p => currentMap.removeLayer(p));
+        lAltPolylines = [];
+
+        computedRoutesList.forEach((r, idx) => {
+            const isSelected = idx === activeIdx;
+            const poly = L.polyline(r.coords, {
+                color: isSelected ? '#3b82f6' : '#64748b',
+                weight: isSelected ? 6 : 4,
+                opacity: isSelected ? 0.9 : 0.55,
+                dashArray: isSelected ? null : '6, 8'
+            }).addTo(currentMap);
+            poly.on('click', () => selectRouteOption(idx));
+            if (isSelected) routePolyline = poly;
+            else lAltPolylines.push(poly);
+        });
+        if (routePolyline) currentMap.fitBounds(routePolyline.getBounds(), { padding: [50, 50] });
     }
 }
 
@@ -532,10 +1163,10 @@ function haversineDistance(coords1, coords2) {
     const R = 6371;
     const dLat = (coords2[0] - coords1[0]) * Math.PI / 180;
     const dLon = (coords2[1] - coords1[1]) * Math.PI / 180;
-    const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
               Math.cos(coords1[0] * Math.PI / 180) * Math.cos(coords2[0] * Math.PI / 180) *
-              Math.sin(dLon/2) * Math.sin(dLon/2);
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+              Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 // 100% C++ Polymorphic Fare Calculation + Strategy Surge (SOLID: Open/Closed Principle)
@@ -572,21 +1203,51 @@ function onCarpoolToggleChange() {
 }
 
 function animateTaxiAlongRoute(coords, onComplete) {
-    if (taxiAnimatedMarker) currentMap.removeLayer(taxiAnimatedMarker);
+    if (!coords || coords.length === 0) {
+        if (onComplete) onComplete();
+        return;
+    }
 
     let step = 0;
     const totalSteps = coords.length;
-    taxiAnimatedMarker = L.marker(coords[0], { icon: taxiIcon }).addTo(currentMap);
 
-    const interval = setInterval(() => {
-        if (step < totalSteps) {
-            taxiAnimatedMarker.setLatLng(coords[step]);
-            step++;
-        } else {
-            clearInterval(interval);
-            if (onComplete) onComplete();
-        }
-    }, Math.max(25, 2000 / totalSteps));
+    if (useGoogleMaps && gMap) {
+        if (gTaxiMarker) gTaxiMarker.setMap(null);
+        gTaxiMarker = new google.maps.Marker({
+            position: { lat: coords[0][0], lng: coords[0][1] },
+            map: gMap,
+            icon: {
+                path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
+                scale: 6,
+                fillColor: "#f59e0b",
+                fillOpacity: 1,
+                strokeColor: "#ffffff",
+                strokeWeight: 2
+            },
+            zIndex: 99
+        });
+        const interval = setInterval(() => {
+            if (step < totalSteps) {
+                gTaxiMarker.setPosition({ lat: coords[step][0], lng: coords[step][1] });
+                step++;
+            } else {
+                clearInterval(interval);
+                if (onComplete) onComplete();
+            }
+        }, Math.max(20, 2000 / totalSteps));
+    } else if (currentMap) {
+        if (taxiAnimatedMarker) currentMap.removeLayer(taxiAnimatedMarker);
+        taxiAnimatedMarker = L.marker(coords[0], { icon: taxiIcon }).addTo(currentMap);
+        const interval = setInterval(() => {
+            if (step < totalSteps) {
+                taxiAnimatedMarker.setLatLng(coords[step]);
+                step++;
+            } else {
+                clearInterval(interval);
+                if (onComplete) onComplete();
+            }
+        }, Math.max(20, 2000 / totalSteps));
+    }
 }
 
 // --- BOOK RIDE (EXECUTED IN C++ BOOKINGMANAGER) ---
@@ -914,8 +1575,9 @@ function renderAuditFeed() {
 
 // SETUP EVENT LISTENERS & INITIALIZATION
 document.addEventListener('DOMContentLoaded', () => {
-    initMap();
+    initHybridMapEngine();
     setupCitySelectors();
+    setupAutocompleteInputs();
     
     document.querySelectorAll('.nav-btn').forEach(btn => {
         btn.addEventListener('click', () => {
