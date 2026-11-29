@@ -8,6 +8,7 @@
 #include "Trip.h"
 #include "CabFactory.h"
 #include "SurgePricingStrategy.h"
+#include "AuditLedger.h"
 #include <vector>
 #include <memory>
 #include <map>
@@ -31,6 +32,7 @@ private:
 
     std::shared_ptr<ISurgeStrategy> activeSurgeStrategy;
     std::string surgeModeName;
+    AuditLedger auditLedger;
     mutable std::mutex managerMutex;
 
     // Static Data Members (Unit 2)
@@ -94,6 +96,8 @@ public:
     std::vector<Trip> getCustomerTripHistory(const std::string& customerID) const;
     std::vector<Trip> getDriverTripHistory(const std::string& driverID) const;
     const std::vector<Trip>& getAllTrips() const;
+    const AuditLedger& getAuditLedger() const;
+    void logWalletRecharge(const std::string& customerID, double amount);
 };
 
 #endif // BOOKINGMANAGER_H

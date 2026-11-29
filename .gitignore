@@ -1,4 +1,6 @@
 *.exe
 *.o
+*.bin
+*.log
 .vscode/
 .idea/

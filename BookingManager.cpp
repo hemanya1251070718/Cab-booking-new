@@ -425,6 +425,8 @@ Trip BookingManager::bookRide(const std::string& customerID, const std::string& 
 
     driver->setCurrentLocation(destination);
 
+    auditLedger.appendRecord("BOOKING", tripID, customer->getId(), totalFare, multiplier);
+
     saveData();
     return trip;
 }
@@ -448,6 +450,7 @@ double BookingManager::cancelRide(const std::string& tripID) {
                 auto cab = findCabByID(drv->getAssignedCabID());
                 if (cab) cab->setIsBooked(false);
             }
+            auditLedger.appendRecord("CANCEL", tripID, t.getCustomerID(), refundAmount, t.getSurgeMultiplier());
             saveData();
             return refundAmount;
         }
@@ -462,7 +465,16 @@ void BookingManager::triggerDriverSOS(const std::string& driverID, const std::st
         throw InvalidInputException("Driver ID", "Driver not found for SOS alert.");
     }
     drv->triggerSOS(reason);
+    auditLedger.appendRecord("SOS_ALERT", driverID, drv->getAssignedCabID(), 0.0, 1.0);
     saveData();
+}
+
+const AuditLedger& BookingManager::getAuditLedger() const {
+    return auditLedger;
+}
+
+void BookingManager::logWalletRecharge(const std::string& customerID, double amount) {
+    auditLedger.appendRecord("RECHARGE", customerID, customerID, amount, 1.0);
 }
 
 std::vector<Trip> BookingManager::getCustomerTripHistory(const std::string& customerID) const {
