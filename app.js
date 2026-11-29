@@ -538,17 +538,36 @@ function haversineDistance(coords1, coords2) {
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
 }
 
-// 100% C++ Polymorphic Fare Calculation (SOLID: Open/Closed Principle)
+// 100% C++ Polymorphic Fare Calculation + Strategy Surge (SOLID: Open/Closed Principle)
 async function updateFareCardsFromCpp(distKm) {
+    const carpoolEl = document.getElementById('toggleCarpoolRide');
+    const isCarpool = carpoolEl ? carpoolEl.checked : false;
+
     const res = await callCppBackend({
         action: 'estimate_fares',
-        distance: distKm.toString()
+        distance: distKm.toString(),
+        is_carpool: isCarpool ? 'true' : 'false'
     });
 
     if (res.status === 'success' && res.fares) {
         document.getElementById('priceMini').innerText = `₹${res.fares.mini.toFixed(2)}`;
         document.getElementById('priceSedan').innerText = `₹${res.fares.sedan.toFixed(2)}`;
         document.getElementById('priceSUV').innerText = `₹${res.fares.suv.toFixed(2)}`;
+        const evEl = document.getElementById('priceEV');
+        if (evEl && res.fares.ev !== undefined) {
+            evEl.innerText = `₹${res.fares.ev.toFixed(2)}`;
+        }
+
+        const badge = document.getElementById('surgeStatusBadge');
+        if (badge && res.surgeMultiplier !== undefined) {
+            badge.innerHTML = `<i class="fa-solid fa-bolt"></i> ${res.surgeMultiplier.toFixed(2)}x ${res.surgeStrategy || 'Standard'}`;
+        }
+    }
+}
+
+function onCarpoolToggleChange() {
+    if (currentEstimatedDistanceKm > 0) {
+        updateFareCardsFromCpp(currentEstimatedDistanceKm);
     }
 }
 
@@ -585,13 +604,17 @@ async function processBooking() {
     btn.disabled = true;
     btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Dispatching via C++ Engine...`;
 
+    const carpoolEl = document.getElementById('toggleCarpoolRide');
+    const isCarpool = carpoolEl ? carpoolEl.checked : false;
+
     const res = await callCppBackend({
         action: 'book_ride',
         customer_id: cust.id,
         cab_type: selectedCabType,
         pickup: locs.pickup,
         dropoff: locs.drop,
-        distance: dist.toString()
+        distance: dist.toString(),
+        is_carpool: isCarpool ? 'true' : 'false'
     });
 
     if (res.status !== 'success') {
@@ -624,13 +647,15 @@ function showReceiptModal(trip) {
 
     body.innerHTML = `
         <div class="receipt-row"><span>Trip ID:</span> <strong>${trip.tripId}</strong></div>
+        <div class="receipt-row"><span>Security OTP PIN:</span> <strong class="text-gold">${trip.otpPin || '1024'}</strong></div>
+        <div class="receipt-row"><span>Security Pass Token:</span> <span style="font-family: monospace; font-size: 0.8rem;">${trip.securityToken || 'OTP-VERIFIED'}</span></div>
         <div class="receipt-row"><span>Date & Time:</span> <span>${trip.timestamp}</span></div>
         <div class="receipt-row"><span>Customer:</span> <span>${trip.customerName} (${trip.customerId})</span></div>
         <div class="receipt-row"><span>Driver Assigned:</span> <span>${trip.driverName} (${trip.driverId})</span></div>
         <div class="receipt-row"><span>Vehicle Plate:</span> <span>${trip.cabPlate} [${trip.cabType}]</span></div>
         <div class="receipt-row"><span>Pickup:</span> <span>${trip.pickup}</span></div>
         <div class="receipt-row"><span>Dropoff:</span> <span>${trip.dropoff || trip.drop}</span></div>
-        <div class="receipt-row"><span>Distance:</span> <span>${trip.distance} km</span></div>
+        <div class="receipt-row"><span>Distance & Surge:</span> <span>${trip.distance} km (${(trip.surgeMultiplier || 1.0).toFixed(2)}x${trip.isCarpool ? ' Carpool' : ''})</span></div>
         <div class="receipt-row total"><span>Total Amount Paid:</span> <span>₹${trip.fare.toFixed(2)}</span></div>
     `;
 
@@ -679,16 +704,80 @@ async function renderCustomerWalletSection() {
                 </div>
                 <div>
                     <h4 style="font-size: 0.9rem; font-weight: 600;">Trip ${t.tripId} (${t.pickup} ➔ ${t.drop})</h4>
-                    <span style="font-size: 0.75rem; color: var(--text-muted);">${t.timestamp} • ${t.driverName}</span>
+                    <span style="font-size: 0.75rem; color: var(--text-muted);">${t.timestamp} • ${t.driverName} • ${t.status === 3 ? '<strong class="text-red">Cancelled</strong>' : '<strong class="text-green">Completed</strong>'}</span>
                 </div>
             </div>
-            <div style="text-align: right;">
-                <span style="font-size: 1rem; font-weight: 700; color: var(--danger-red);">
-                    - ₹${t.fare.toFixed(2)}
+            <div style="text-align: right; display:flex; align-items:center; gap:0.75rem;">
+                <span style="font-size: 1rem; font-weight: 700; color: ${t.status === 3 ? 'var(--text-muted)' : 'var(--danger-red)'};">
+                    ${t.status === 3 ? 'Refunded' : `- ₹${t.fare.toFixed(2)}`}
                 </span>
+                ${t.status !== 3 ? `<button onclick="cancelTripFromHistory('${t.tripId}')" class="btn btn-sm btn-danger" style="padding: 0.25rem 0.55rem; font-size: 0.72rem;"><i class="fa-solid fa-ban"></i> Cancel</button>` : ''}
             </div>
         </div>
     `).join('');
+}
+
+async function cancelTripFromHistory(tripId) {
+    const res = await callCppBackend({ action: 'cancel_ride', trip_id: tripId });
+    if (res.status === 'success') {
+        if (currentUser && currentUser.role === 'passenger') {
+            currentUser.userObject.wallet += res.refundAmount;
+            updateHeaderBadges();
+        }
+        logAudit('ride', `Trip ${tripId} cancelled via State Machine. Refunded ₹${res.refundAmount.toFixed(2)} via operator+`);
+        showToast(`Trip ${tripId} cancelled! 90% refund (₹${res.refundAmount.toFixed(2)}) credited.`, "success");
+        renderCustomerWalletSection();
+        refreshAdminDashboard();
+    } else {
+        showToast(res.message || "Cancellation failed.", "danger");
+    }
+}
+
+async function triggerDriverSOSAlert() {
+    if (!currentUser || currentUser.role !== 'driver') return;
+    const drv = currentUser.userObject;
+    const res = await callCppBackend({
+        action: 'trigger_sos',
+        driver_id: drv.id,
+        reason: 'Driver Web Portal Emergency SOS Beacon'
+    });
+    if (res.status === 'success') {
+        drv.isAvailable = false;
+        renderDriverPortal();
+        logAudit('driver', `EMERGENCY SOS triggered by ${drv.name} (${drv.id}) via ITelemetryBeacon!`);
+        showToast(res.message, "danger");
+        refreshAdminDashboard();
+    } else {
+        showToast(res.message || "SOS trigger failed.", "danger");
+    }
+}
+
+async function changeSurgeStrategy(mode) {
+    const res = await callCppBackend({ action: 'set_surge_mode', mode: mode });
+    if (res.status === 'success') {
+        logAudit('user', `Surge Pricing Strategy switched to: ${res.strategy} (${res.multiplier.toFixed(2)}x)`);
+        showToast(`Pricing Strategy: ${res.strategy} (${res.multiplier.toFixed(2)}x)`, "info");
+        if (currentEstimatedDistanceKm > 0) updateFareCardsFromCpp(currentEstimatedDistanceKm);
+        refreshOOPTelemetry();
+    }
+}
+
+async function refreshOOPTelemetry() {
+    const res = await callCppBackend({ action: 'get_oop_telemetry' });
+    if (res.status !== 'success') return;
+
+    const sc = res.staticCounters;
+    const tmpl = res.templates;
+    const bin = res.binaryLedger;
+
+    const elStatic = document.getElementById('oopStaticCounters');
+    if (elStatic && sc) elStatic.innerText = `Users: ${sc.totalUsers} | Cabs: ${sc.totalCabs} | OTPs: ${sc.totalPasses}`;
+
+    const elTmpl = document.getElementById('oopTemplateRatings');
+    if (elTmpl && tmpl) elTmpl.innerText = `Cust: ${tmpl.avgCustomerRating.toFixed(2)}★ | Drv: ${tmpl.avgDriverRating.toFixed(2)}★`;
+
+    const elBin = document.getElementById('oopBinaryLedgerStats');
+    if (elBin && bin) elBin.innerText = `${bin.fileSizeBytes} bytes (${bin.totalRecords} records)`;
 }
 
 // --- DEDICATED DRIVER PORTAL (100% C++ HANDLED) ---
@@ -790,12 +879,13 @@ async function refreshAdminDashboard() {
                 <td>${t.pickup} ➔ ${t.drop}</td>
                 <td>${t.distance} km</td>
                 <td><strong class="text-green">₹${t.fare.toFixed(2)}</strong></td>
-                <td><span class="pill-badge green">Completed</span></td>
+                <td>${t.status === 3 ? '<span class="pill-badge" style="background:rgba(239,68,68,0.2);color:#f87171;">Cancelled</span>' : '<span class="pill-badge green">Completed</span>'}</td>
             </tr>
         `).join('');
     }
 
     renderAuditFeed();
+    refreshOOPTelemetry();
 }
 
 function logAudit(type, message) {

@@ -253,32 +253,40 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
             return "{\"status\":\"error\",\"message\":\"Failed to register driver.\"}";
         }
 
-        // 5. ESTIMATE FARES (Polymorphic calculateFare in C++)
+        // 5. ESTIMATE FARES (Polymorphic calculateFare + Strategy Surge in C++)
         if (action == "estimate_fares") {
             double distance = params.count("distance") ? std::stod(params.at("distance")) : 5.0;
-            double miniFare = manager->estimateFare("mini", distance);
-            double sedanFare = manager->estimateFare("sedan", distance);
-            double suvFare = manager->estimateFare("suv", distance);
+            bool isCarpool = params.count("is_carpool") && (params.at("is_carpool") == "true" || params.at("is_carpool") == "1");
+            double miniFare = manager->estimateFare("mini", distance, isCarpool);
+            double sedanFare = manager->estimateFare("sedan", distance, isCarpool);
+            double suvFare = manager->estimateFare("suv", distance, isCarpool);
+            double evFare = manager->estimateFare("ev", distance, isCarpool);
+            double multiplier = manager->getCurrentSurgeMultiplier(isCarpool);
 
             json << "{\"status\":\"success\","
                  << "\"distance\":" << std::fixed << std::setprecision(1) << distance << ","
+                 << "\"surgeMultiplier\":" << std::fixed << std::setprecision(2) << multiplier << ","
+                 << "\"surgeStrategy\":\"" << escapeJSON(isCarpool ? "Smart Carpool / Eco Split" : manager->getSurgeStrategyName()) << "\","
+                 << "\"surgeReason\":\"" << escapeJSON(isCarpool ? "35% shared-ride savings applied" : manager->getSurgeReason()) << "\","
                  << "\"fares\":{"
                  << "\"mini\":" << std::fixed << std::setprecision(2) << miniFare << ","
                  << "\"sedan\":" << std::fixed << std::setprecision(2) << sedanFare << ","
-                 << "\"suv\":" << std::fixed << std::setprecision(2) << suvFare
+                 << "\"suv\":" << std::fixed << std::setprecision(2) << suvFare << ","
+                 << "\"ev\":" << std::fixed << std::setprecision(2) << evFare
                  << "}}";
             return json.str();
         }
 
-        // 6. BOOK RIDE (Dispatches driver, updates wallet, creates Trip, writes CSV)
+        // 6. BOOK RIDE (Dispatches driver, updates wallet, creates Trip + SecurityPass, writes Binary Ledger + CSV)
         if (action == "book_ride") {
             std::string custId = params.count("customer_id") ? params.at("customer_id") : "";
             std::string cabType = params.count("cab_type") ? params.at("cab_type") : "mini";
             std::string pickup = params.count("pickup") ? params.at("pickup") : "Pune";
             std::string dropoff = params.count("dropoff") ? params.at("dropoff") : "Airport";
             double distance = params.count("distance") ? std::stod(params.at("distance")) : 5.0;
+            bool isCarpool = params.count("is_carpool") && (params.at("is_carpool") == "true" || params.at("is_carpool") == "1");
 
-            Trip trip = manager->bookRide(custId, cabType, pickup, dropoff, distance);
+            Trip trip = manager->bookRide(custId, cabType, pickup, dropoff, distance, isCarpool);
             auto cust = manager->loginCustomer(custId);
             double updatedWallet = cust ? cust->getWalletBalance() : 0.0;
 
@@ -294,13 +302,17 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
                  << "\"dropoff\":\"" << escapeJSON(trip.getDropLocation()) << "\","
                  << "\"distance\":" << std::fixed << std::setprecision(1) << trip.getDistanceKm() << ","
                  << "\"fare\":" << std::fixed << std::setprecision(2) << trip.getFare() << ","
+                 << "\"surgeMultiplier\":" << std::fixed << std::setprecision(2) << trip.getSurgeMultiplier() << ","
+                 << "\"isCarpool\":" << (trip.getIsCarpool() ? "true" : "false") << ","
+                 << "\"otpPin\":" << trip.getSecurityPass().getOtpPin() << ","
+                 << "\"securityToken\":\"" << escapeJSON(trip.getSecurityPass().getSecurityToken()) << "\","
                  << "\"timestamp\":\"" << escapeJSON(trip.getTimestamp()) << "\","
                  << "\"updatedWallet\":" << std::fixed << std::setprecision(2) << updatedWallet
                  << "}}";
             return json.str();
         }
 
-        // 7. ADD FUNDS (Method Overloading in C++)
+        // 7. ADD FUNDS (Method Overloading in C++ + Binary Ledger)
         if (action == "add_funds") {
             std::string custId = params.count("customer_id") ? params.at("customer_id") : "";
             double amount = params.count("amount") ? std::stod(params.at("amount")) : 500.0;
@@ -310,6 +322,7 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
             if (!cust) return "{\"status\":\"error\",\"message\":\"Customer not found.\"}";
 
             cust->addWalletBalance(amount, method);
+            manager->logWalletRecharge(custId, amount);
             manager->saveData();
 
             json << "{\"status\":\"success\","
@@ -317,6 +330,78 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
                  << "\"added\":" << std::fixed << std::setprecision(2) << amount << ","
                  << "\"method\":\"" << escapeJSON(method) << "\","
                  << "\"wallet\":" << std::fixed << std::setprecision(2) << cust->getWalletBalance()
+                 << "}";
+            return json.str();
+        }
+
+        // 7B. SET SURGE PRICING STRATEGY (Strategy Pattern)
+        if (action == "set_surge_mode") {
+            std::string mode = params.count("mode") ? params.at("mode") : "peak";
+            manager->setSurgeStrategy(mode);
+            json << "{\"status\":\"success\","
+                 << "\"strategy\":\"" << escapeJSON(manager->getSurgeStrategyName()) << "\","
+                 << "\"reason\":\"" << escapeJSON(manager->getSurgeReason()) << "\","
+                 << "\"multiplier\":" << std::fixed << std::setprecision(2) << manager->getCurrentSurgeMultiplier(false)
+                 << "}";
+            return json.str();
+        }
+
+        // 7C. CANCEL RIDE & REFUND (State Machine + operator+)
+        if (action == "cancel_ride") {
+            std::string tripId = params.count("trip_id") ? params.at("trip_id") : "";
+            double refund = manager->cancelRide(tripId);
+            json << "{\"status\":\"success\","
+                 << "\"tripId\":\"" << escapeJSON(tripId) << "\","
+                 << "\"refundAmount\":" << std::fixed << std::setprecision(2) << refund
+                 << "}";
+            return json.str();
+        }
+
+        // 7D. TRIGGER DRIVER SOS ALERT (Multiple Inheritance ITelemetryBeacon)
+        if (action == "trigger_sos") {
+            std::string drvId = params.count("driver_id") ? params.at("driver_id") : "";
+            std::string reason = params.count("reason") ? params.at("reason") : "Emergency Dispatch Panic Triggered";
+            manager->triggerDriverSOS(drvId, reason);
+            json << "{\"status\":\"success\",\"message\":\"SOS Emergency Protocol activated & logged to Binary Ledger!\"}";
+            return json.str();
+        }
+
+        // 7E. GET OOP TELEMETRY & BINARY AUDIT LEDGER (Units 2-6 Live Stats)
+        if (action == "get_oop_telemetry") {
+            const auto& ledger = manager->getAuditLedger();
+            auto recentRecs = ledger.readRecentRecords(10);
+            auto logs = manager->getLiveTelemetryLogs();
+
+            json << "{\"status\":\"success\","
+                 << "\"staticCounters\":{"
+                 << "\"totalUsers\":" << Person::getTotalUsersCreated() << ","
+                 << "\"totalCabs\":" << Cab::getTotalCabsCreated() << ","
+                 << "\"totalPasses\":" << RideSecurityPass::getTotalPassesIssued() << ","
+                 << "\"totalRevenue\":" << std::fixed << std::setprecision(2) << BookingManager::getTotalSystemRevenue()
+                 << "},"
+                 << "\"templates\":{"
+                 << "\"avgCustomerRating\":" << std::fixed << std::setprecision(2) << manager->getAverageCustomerRating() << ","
+                 << "\"avgDriverRating\":" << std::fixed << std::setprecision(2) << manager->getAverageDriverRating()
+                 << "},"
+                 << "\"binaryLedger\":{"
+                 << "\"fileSizeBytes\":" << ledger.getBinaryFileSizeBytes() << ","
+                 << "\"totalRecords\":" << ledger.getTotalBinaryRecords() << ","
+                 << "\"streamStatus\":\"" << escapeJSON(ledger.verifyStreamIntegrity()) << "\","
+                 << "\"records\":[";
+            for (size_t i = 0; i < recentRecs.size(); ++i) {
+                if (i > 0) json << ",";
+                json << "{"
+                     << "\"event\":\"" << escapeJSON(recentRecs[i].eventType) << "\","
+                     << "\"ref\":\"" << escapeJSON(recentRecs[i].referenceID) << "\","
+                     << "\"actor\":\"" << escapeJSON(recentRecs[i].actorID) << "\","
+                     << "\"amount\":" << std::fixed << std::setprecision(2) << recentRecs[i].amount << ","
+                     << "\"surge\":" << std::fixed << std::setprecision(2) << recentRecs[i].surgeMultiplier << ","
+                     << "\"time\":\"" << escapeJSON(recentRecs[i].timestamp) << "\""
+                     << "}";
+            }
+            json << "]},"
+                 << "\"surgeStrategy\":\"" << escapeJSON(manager->getSurgeStrategyName()) << "\","
+                 << "\"surgeMultiplier\":" << std::fixed << std::setprecision(2) << manager->getCurrentSurgeMultiplier(false)
                  << "}";
             return json.str();
         }
@@ -399,30 +484,87 @@ std::string handleApiPost(const std::map<std::string, std::string>& params) {
 
         return "{\"status\":\"error\",\"message\":\"Unknown action requested.\"}";
 
+    } catch (const InsufficientBalanceException& e) {
+        std::ostringstream err;
+        err << "{\"status\":\"error\",\"type\":\"InsufficientBalance\",\"message\":\"" << escapeJSON(e.what()) << "\"}";
+        return err.str();
+    } catch (const NoDriverAvailableException& e) {
+        std::ostringstream err;
+        err << "{\"status\":\"error\",\"type\":\"NoDriver\",\"message\":\"" << escapeJSON(e.what()) << "\"}";
+        return err.str();
+    } catch (const InvalidStateTransitionException& e) {
+        std::ostringstream err;
+        err << "{\"status\":\"error\",\"type\":\"InvalidState\",\"message\":\"" << escapeJSON(e.what()) << "\"}";
+        return err.str();
+    } catch (const FileIOException& e) {
+        std::ostringstream err;
+        err << "{\"status\":\"error\",\"type\":\"FileIO\",\"message\":\"" << escapeJSON(e.what()) << "\"}";
+        return err.str();
     } catch (const CabBookingException& e) {
         std::ostringstream err;
-        err << "{\"status\":\"error\",\"message\":\"" << escapeJSON(e.what()) << "\"}";
+        err << "{\"status\":\"error\",\"type\":\"CabBooking\",\"message\":\"" << escapeJSON(e.what()) << "\"}";
         return err.str();
     } catch (const std::exception& e) {
         std::ostringstream err;
-        err << "{\"status\":\"error\",\"message\":\"" << escapeJSON(e.what()) << "\"}";
+        err << "{\"status\":\"error\",\"type\":\"System\",\"message\":\"" << escapeJSON(e.what()) << "\"}";
         return err.str();
+    } catch (...) {
+        return "{\"status\":\"error\",\"type\":\"Unknown\",\"message\":\"An unexpected error occurred.\"}";
     }
 }
 
 // Thread procedure to handle an accepted HTTP client connection
 DWORD WINAPI ClientHandler(LPVOID lpParam) {
     SOCKET client = (SOCKET)lpParam;
-    char buffer[BUFFER_SIZE];
-    int bytesReceived = recv(client, buffer, BUFFER_SIZE - 1, 0);
+    DWORD timeoutMs = 5000;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeoutMs, sizeof(timeoutMs));
 
-    if (bytesReceived <= 0) {
+    std::string requestStr;
+    char buffer[BUFFER_SIZE];
+    size_t headerEnd = std::string::npos;
+
+    // 1. Read until full HTTP headers (\r\n\r\n) arrive
+    while ((headerEnd = requestStr.find("\r\n\r\n")) == std::string::npos) {
+        int bytesReceived = recv(client, buffer, BUFFER_SIZE - 1, 0);
+        if (bytesReceived <= 0) break;
+        requestStr.append(buffer, bytesReceived);
+        if (requestStr.size() > 1048576) break; // 1MB safety cap
+    }
+
+    if (requestStr.empty()) {
         closesocket(client);
         return 0;
     }
-    buffer[bytesReceived] = '\0';
 
-    std::string requestStr(buffer, bytesReceived);
+    // 2. Parse Content-Length & handle Expect: 100-continue
+    std::string headersPart = (headerEnd != std::string::npos) ? requestStr.substr(0, headerEnd) : requestStr;
+    std::string lowerHeaders = headersPart;
+    std::transform(lowerHeaders.begin(), lowerHeaders.end(), lowerHeaders.begin(), ::tolower);
+
+    if (lowerHeaders.find("expect: 100-continue") != std::string::npos) {
+        const char* contResp = "HTTP/1.1 100 Continue\r\n\r\n";
+        send(client, contResp, 25, 0);
+    }
+
+    size_t contentLength = 0;
+    size_t clPos = lowerHeaders.find("content-length:");
+    if (clPos != std::string::npos) {
+        size_t valStart = clPos + 15;
+        size_t lineEnd = lowerHeaders.find("\r\n", valStart);
+        std::string clStr = lowerHeaders.substr(valStart, lineEnd - valStart);
+        contentLength = static_cast<size_t>(std::strtoul(clStr.c_str(), nullptr, 10));
+    }
+
+    // 3. Ensure full POST body up to Content-Length is received across TCP packets
+    if (headerEnd != std::string::npos && contentLength > 0) {
+        size_t bodyStart = headerEnd + 4;
+        while (requestStr.size() - bodyStart < contentLength) {
+            int bytesReceived = recv(client, buffer, BUFFER_SIZE - 1, 0);
+            if (bytesReceived <= 0) break;
+            requestStr.append(buffer, bytesReceived);
+        }
+    }
+
     std::istringstream reqStream(requestStr);
     std::string method, url, proto;
     reqStream >> method >> url >> proto;
@@ -436,11 +578,9 @@ DWORD WINAPI ClientHandler(LPVOID lpParam) {
 
     // Handle POST API requests
     if (method == "POST") {
-        // Find body after double CRLF
-        size_t headerEnd = requestStr.find("\r\n\r\n");
         std::string body = "";
         if (headerEnd != std::string::npos) {
-            body = requestStr.substr(headerEnd + 4);
+            body = requestStr.substr(headerEnd + 4, contentLength > 0 ? contentLength : std::string::npos);
         }
 
         std::map<std::string, std::string> params = parseFormData(body);

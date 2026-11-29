@@ -309,7 +309,27 @@
                                     </div>
                                     <div class="cab-price" id="priceSUV">₹0.00</div>
                                 </div>
+                                <div class="cab-card" data-cabtype="ev">
+                                    <div class="cab-icon" style="color: #10b981;"><i class="fa-solid fa-charging-station"></i></div>
+                                    <div class="cab-info">
+                                        <h4>Electric EV <span class="pill-badge green" style="font-size: 0.65rem; margin-left: 4px;">ECO</span></h4>
+                                        <p>Zero Emission • Tata Nexon EV</p>
+                                        <div class="fare-tag">₹40 base + ₹9.50/km</div>
+                                    </div>
+                                    <div class="cab-price text-green" id="priceEV">₹0.00</div>
+                                </div>
                             </div>
+                        </div>
+
+                        <!-- Smart Carpool & Dynamic Surge Indicator -->
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; margin: 0.75rem 0; padding: 0.7rem 0.9rem; background: rgba(15, 23, 42, 0.55); border-radius: 10px; border: 1px solid rgba(255,255,255,0.08);">
+                            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer; font-size: 0.9rem; margin:0;">
+                                <input type="checkbox" id="toggleCarpoolRide" onchange="onCarpoolToggleChange()">
+                                <span><i class="fa-solid fa-people-arrows text-cyan"></i> Smart Carpool (<strong>35% Off</strong>)</span>
+                            </label>
+                            <span id="surgeStatusBadge" class="pill-badge" style="background: rgba(245,158,11,0.18); color: #fbbf24; font-size: 0.78rem;">
+                                <i class="fa-solid fa-bolt"></i> 1.00x Standard
+                            </span>
                         </div>
 
                         <!-- Confirm Booking Button -->
@@ -441,6 +461,9 @@
                             <button onclick="updateDriverLocation()" class="btn btn-primary btn-block">
                                 <i class="fa-solid fa-arrows-rotate"></i> Update Location on Map
                             </button>
+                            <button onclick="triggerDriverSOSAlert()" class="btn btn-danger btn-block" style="margin-top: 0.75rem;">
+                                <i class="fa-solid fa-triangle-exclamation"></i> Trigger Emergency SOS Beacon (ITelemetryBeacon)
+                            </button>
                         </div>
 
                         <div class="glass-card inner-panel">
@@ -551,6 +574,26 @@
                                     <div class="health-item">
                                         <span>Currency Engine:</span>
                                         <span class="text-gold"><i class="fa-solid fa-indian-rupee-sign"></i> INR (₹) Enforced</span>
+                                    </div>
+                                    <div class="health-item">
+                                        <span>C++ Static Counters:</span>
+                                        <span id="oopStaticCounters" class="text-cyan">Users: - | Cabs: - | OTPs: -</span>
+                                    </div>
+                                    <div class="health-item">
+                                        <span>Template Avg Ratings:</span>
+                                        <span id="oopTemplateRatings" class="text-green">Cust: - | Drv: -</span>
+                                    </div>
+                                    <div class="health-item">
+                                        <span>Binary Audit Ledger (seekg/tellg):</span>
+                                        <span id="oopBinaryLedgerStats" class="text-gold">0 bytes (0 records)</span>
+                                    </div>
+                                    <div class="form-group" style="margin-top: 0.85rem;">
+                                        <label style="font-size: 0.85rem;">Dynamic Surge Strategy (C++ Strategy Pattern)</label>
+                                        <select id="adminSurgeStrategySelect" class="custom-input" onchange="changeSurgeStrategy(this.value)">
+                                            <option value="peak">Peak Supply-Demand Surge (Auto)</option>
+                                            <option value="standard">Standard Base Tariff (1.0x)</option>
+                                            <option value="weather">Monsoon / Weather Surge (1.35x)</option>
+                                        </select>
                                     </div>
                                 </div>
                             </div>
