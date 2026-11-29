@@ -172,21 +172,21 @@ async function callCppBackend(params) {
 // --- AUTHENTICATION (PROCESSED IN C++) ---
 
 function switchAuthRole(role) {
-    const btnPass = document.getElementById('btnRolePassenger');
-    const btnDrv = document.getElementById('btnRoleDriver');
+    const btnPass = document.getElementById('roleTabPassenger');
+    const btnDrv = document.getElementById('roleTabDriver');
     const containerPass = document.getElementById('passengerAuthContainer');
     const containerDrv = document.getElementById('driverAuthContainer');
 
     if (role === 'passenger') {
-        btnPass.classList.add('active');
-        btnDrv.classList.remove('active');
-        containerPass.classList.remove('hidden');
-        containerDrv.classList.add('hidden');
+        btnPass?.classList.add('active');
+        btnDrv?.classList.remove('active');
+        containerPass?.classList.remove('hidden');
+        containerDrv?.classList.add('hidden');
     } else {
-        btnDrv.classList.add('active');
-        btnPass.classList.remove('active');
-        containerDrv.classList.remove('hidden');
-        containerPass.classList.add('hidden');
+        btnDrv?.classList.add('active');
+        btnPass?.classList.remove('active');
+        containerDrv?.classList.remove('hidden');
+        containerPass?.classList.add('hidden');
     }
 }
 
@@ -277,7 +277,8 @@ async function handleDriverSignup(event) {
     event.preventDefault();
     const name = document.getElementById('driverSignupName').value.trim();
     const phone = document.getElementById('driverSignupPhone').value.trim();
-    const email = document.getElementById('driverSignupEmail').value.trim() || `${name.toLowerCase().replace(/\s+/g, '')}@cabs.in`;
+    const emailEl = document.getElementById('driverSignupEmail');
+    const email = (emailEl ? emailEl.value.trim() : '') || `${name.toLowerCase().replace(/\s+/g, '')}@cabs.in`;
     const license = document.getElementById('driverSignupLicense').value.trim();
     const model = document.getElementById('driverSignupModel').value.trim();
     const plate = document.getElementById('driverSignupPlate').value.trim();
@@ -2013,4 +2014,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function setRecharge(amt) {
     document.getElementById('inputRechargeAmount').value = amt;
+}
+
+async function exportCSVFiles() {
+    const res = await callCppBackend({ action: 'get_all_data' });
+    if (res.status !== 'success') {
+        showToast("Failed to fetch C++ data for CSV export.", "danger");
+        return;
+    }
+    const trips = res.trips || [];
+    const rows = ["TripID,Timestamp,Customer,Driver,Cab,Pickup,Dropoff,DistanceKm,FareINR,Status"];
+    trips.forEach(t => {
+        rows.push(`"${t.tripId}","${t.timestamp}","${t.customerName}","${t.driverName}","${t.cabType}","${t.pickup}","${t.drop}",${t.distance},${t.fare},${t.status === 3 ? 'Cancelled' : 'Completed'}`);
+    });
+    const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'cab_express_trips_export.csv';
+    link.click();
+    showToast("Exported trips to cab_express_trips_export.csv (Synced with C++ CSVs)!", "success");
+}
+
+function resetSystemData() {
+    showToast("System CSVs are safely persisted on C++ backend. Delete *.csv and restart CabWebServer.exe to factory reset.", "info");
 }
