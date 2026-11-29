@@ -6,13 +6,23 @@
 #include <algorithm>
 #include <iostream>
 
-// Initialize static singleton instance pointer
+// Initialize static singleton instance pointer and global revenue counter
 BookingManager* BookingManager::instance = nullptr;
+double BookingManager::totalSystemRevenue = 0.0;
 
-BookingManager::BookingManager() {
+BookingManager::BookingManager()
+    : activeSurgeStrategy(std::make_shared<PeakDemandSurgeStrategy>()),
+      surgeModeName("peak") {
     loadData();
     if (customers.empty() && drivers.empty()) {
         initializeDefaultData();
+    } else {
+        ensureAdvancedFleet();
+    }
+    for (const auto& t : trips) {
+        if (t.getStatus() == TripStatus::COMPLETED) {
+            totalSystemRevenue += t.getFare();
+        }
     }
 }
 
@@ -27,6 +37,31 @@ BookingManager* BookingManager::getInstance() {
     return instance;
 }
 
+double BookingManager::getTotalSystemRevenue() {
+    return totalSystemRevenue;
+}
+
+void BookingManager::ensureAdvancedFleet() {
+    bool hasEV = false;
+    for (const auto& c : cabs) {
+        if (c->getCabID() == "CAB401") { hasEV = true; break; }
+    }
+    if (!hasEV) {
+        cabs.push_back(CabFactory::createCab(CabType::EV, "CAB401", "Tata Nexon EV Max", "MH-12-EV-401"));
+    }
+
+    bool hasVIP = false;
+    for (const auto& d : drivers) {
+        if (d->getId() == "DRV401") { hasVIP = true; break; }
+    }
+    if (!hasVIP) {
+        drivers.push_back(std::make_shared<PremiumFleetDriver>(
+            "DRV401", "Arjun Kapoor", "9899001122", "arjun.vip@cabs.in",
+            "MH-12-VIP-401", "Koregaon Park", "CAB401", 4.98, "PLATINUM-EV-VIP", 1.15));
+    }
+    saveData();
+}
+
 void BookingManager::initializeDefaultData() {
     // Populate Cabs using CabFactory (Factory Pattern)
     cabs.push_back(CabFactory::createCab(CabType::MINI, "CAB101", "Maruti WagonR", "DL-01-MN-101"));
@@ -35,6 +70,7 @@ void BookingManager::initializeDefaultData() {
     cabs.push_back(CabFactory::createCab(CabType::SEDAN, "CAB202", "Maruti Dzire", "DL-01-SD-202"));
     cabs.push_back(CabFactory::createCab(CabType::SUV, "CAB301", "Toyota Innova", "DL-01-SV-301"));
     cabs.push_back(CabFactory::createCab(CabType::SUV, "CAB302", "Mahindra XUV700", "DL-01-SV-302"));
+    cabs.push_back(CabFactory::createCab(CabType::EV, "CAB401", "Tata Nexon EV Max", "MH-12-EV-401"));
 
     // Populate Drivers with Indian locations
     drivers.push_back(std::make_shared<Driver>("DRV101", "Rajesh Kumar", "9811223344", "rajesh@cabs.in", "DL-98211", "Connaught Place", "CAB101", 4.9));
@@ -43,6 +79,7 @@ void BookingManager::initializeDefaultData() {
     drivers.push_back(std::make_shared<Driver>("DRV202", "Vikram Singh", "9844556677", "vikram@cabs.in", "DL-44556", "Cyber City", "CAB202", 4.7));
     drivers.push_back(std::make_shared<Driver>("DRV301", "Ramesh Patel", "9855667788", "ramesh@cabs.in", "DL-77889", "Hitec City", "CAB301", 4.85));
     drivers.push_back(std::make_shared<Driver>("DRV302", "Sunil Yadav", "9866778899", "sunil@cabs.in", "DL-99001", "IGI Airport", "CAB302", 5.0));
+    drivers.push_back(std::make_shared<PremiumFleetDriver>("DRV401", "Arjun Kapoor", "9899001122", "arjun.vip@cabs.in", "MH-12-VIP-401", "Koregaon Park", "CAB401", 4.98, "PLATINUM-EV-VIP", 1.15));
 
     // Populate Sample Demo Customers with Indian Names & Rupee Wallet Balances
     customers.push_back(std::make_shared<Customer>("CUST101", "Rahul Sharma", "9876543210", "rahul.sharma@gmail.com", 1500.00, 4.9));
@@ -272,7 +309,7 @@ std::shared_ptr<Driver> BookingManager::findAvailableDriverForCabType(const std:
     std::transform(target.begin(), target.end(), target.begin(), ::tolower);
 
     for (const auto& d : drivers) {
-        if (d->getAvailability() && !d->getAssignedCabID().empty()) {
+        if (d->getAvailability() && !d->isSOSActive() && !d->getAssignedCabID().empty()) {
             auto cab = findCabByID(d->getAssignedCabID());
             if (cab && !cab->getIsBooked()) {
                 std::string cType = cab->getCabType();
@@ -286,7 +323,48 @@ std::shared_ptr<Driver> BookingManager::findAvailableDriverForCabType(const std:
     return nullptr;
 }
 
-double BookingManager::estimateFare(const std::string& cabTypeCategory, double distanceKm) {
+void BookingManager::setSurgeStrategy(const std::string& mode) {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    std::string m = mode;
+    std::transform(m.begin(), m.end(), m.begin(), ::tolower);
+    surgeModeName = m;
+    if (m == "standard") {
+        activeSurgeStrategy = std::make_shared<StandardPricingStrategy>();
+    } else if (m == "weather" || m == "monsoon") {
+        activeSurgeStrategy = std::make_shared<WeatherSurgeStrategy>(1.35);
+    } else if (m == "carpool") {
+        activeSurgeStrategy = std::make_shared<EcoCarpoolStrategy>();
+    } else {
+        surgeModeName = "peak";
+        activeSurgeStrategy = std::make_shared<PeakDemandSurgeStrategy>();
+    }
+}
+
+double BookingManager::getCurrentSurgeMultiplier(bool isCarpool) const {
+    if (isCarpool) {
+        return 0.65; // 35% Smart Carpool Savings
+    }
+    int availableCount = 0;
+    for (const auto& d : drivers) {
+        if (d->getAvailability() && !d->isSOSActive()) {
+            availableCount++;
+        }
+    }
+    return activeSurgeStrategy ? activeSurgeStrategy->computeMultiplier(availableCount, static_cast<int>(drivers.size()), 0.0) : 1.0;
+}
+
+std::string BookingManager::getSurgeStrategyName() const {
+    return activeSurgeStrategy ? activeSurgeStrategy->getStrategyName() : "Standard";
+}
+
+std::string BookingManager::getSurgeReason() const {
+    return activeSurgeStrategy ? activeSurgeStrategy->getReason() : "Normal operation";
+}
+
+double BookingManager::estimateFare(const std::string& cabTypeCategory, double distanceKm, bool isCarpool) {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    double multiplier = getCurrentSurgeMultiplier(isCarpool);
+
     std::string target = cabTypeCategory;
     std::transform(target.begin(), target.end(), target.begin(), ::tolower);
 
@@ -294,16 +372,18 @@ double BookingManager::estimateFare(const std::string& cabTypeCategory, double d
         std::string cType = c->getCabType();
         std::transform(cType.begin(), cType.end(), cType.begin(), ::tolower);
         if (cType.find(target) != std::string::npos) {
-            return c->calculateFare(distanceKm);
+            return c->calculateFare(distanceKm) * multiplier;
         }
     }
     
     auto tempCab = CabFactory::createCabFromString(cabTypeCategory, "TEMP", "Temp Model", "TEMP-00");
-    return tempCab->calculateFare(distanceKm);
+    return tempCab->calculateFare(distanceKm) * multiplier;
 }
 
 Trip BookingManager::bookRide(const std::string& customerID, const std::string& cabTypeCategory,
-                              const std::string& pickup, const std::string& destination, double distanceKm) {
+                              const std::string& pickup, const std::string& destination, double distanceKm,
+                              bool isCarpool) {
+    std::lock_guard<std::mutex> lock(managerMutex);
     auto customer = loginCustomer(customerID);
     if (!customer) {
         throw InvalidInputException("Customer ID", "Customer not found in the system.");
@@ -319,7 +399,8 @@ Trip BookingManager::bookRide(const std::string& customerID, const std::string& 
         throw NoDriverAvailableException(cabTypeCategory + " (Cab not linked)");
     }
 
-    double totalFare = cab->calculateFare(distanceKm);
+    double multiplier = getCurrentSurgeMultiplier(isCarpool);
+    double totalFare = cab->calculateFare(distanceKm) * multiplier;
 
     if (customer->getWalletBalance() < totalFare) {
         throw InsufficientBalanceException(totalFare, customer->getWalletBalance());
@@ -329,12 +410,14 @@ Trip BookingManager::bookRide(const std::string& customerID, const std::string& 
     cab->setIsBooked(true);
 
     customer->deductWalletBalance(totalFare);
-    driver->addEarnings(totalFare * 0.85); // Driver receives 85% share
+    driver->addEarnings(totalFare * 0.85); // Driver receives 85% share (VIP drivers get 1.15x via virtual override)
+    totalSystemRevenue += totalFare;
 
     std::string tripID = "TRIP" + std::to_string(1001 + trips.size());
     Trip trip(tripID, customer->getId(), customer->getName(),
               driver->getId(), driver->getName(), cab->getCabType(),
-              cab->getPlateNumber(), pickup, destination, distanceKm, totalFare);
+              cab->getPlateNumber(), pickup, destination, distanceKm, totalFare,
+              TripStatus::COMPLETED, "", multiplier, isCarpool);
 
     customer->addTripToHistory(tripID);
     driver->addCompletedTrip(tripID);
@@ -344,6 +427,42 @@ Trip BookingManager::bookRide(const std::string& customerID, const std::string& 
 
     saveData();
     return trip;
+}
+
+double BookingManager::cancelRide(const std::string& tripID) {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    for (auto& t : trips) {
+        if (t.getTripID() == tripID) {
+            if (t.getStatus() == TripStatus::CANCELLED) {
+                throw InvalidStateTransitionException("Cancelled", "Cancelled");
+            }
+            t.setStatus(TripStatus::CANCELLED);
+            double refundAmount = t.getFare() * 0.90; // 90% refund (10% cancellation fee)
+            auto cust = loginCustomer(t.getCustomerID());
+            if (cust) {
+                *cust + refundAmount; // Uses overloaded operator+ on Customer!
+            }
+            auto drv = findDriverByID(t.getDriverID());
+            if (drv) {
+                drv->setAvailability(true);
+                auto cab = findCabByID(drv->getAssignedCabID());
+                if (cab) cab->setIsBooked(false);
+            }
+            saveData();
+            return refundAmount;
+        }
+    }
+    throw InvalidInputException("Trip ID", "Trip not found: " + tripID);
+}
+
+void BookingManager::triggerDriverSOS(const std::string& driverID, const std::string& reason) {
+    std::lock_guard<std::mutex> lock(managerMutex);
+    auto drv = findDriverByID(driverID);
+    if (!drv) {
+        throw InvalidInputException("Driver ID", "Driver not found for SOS alert.");
+    }
+    drv->triggerSOS(reason);
+    saveData();
 }
 
 std::vector<Trip> BookingManager::getCustomerTripHistory(const std::string& customerID) const {

@@ -3,19 +3,23 @@
 
 #include "Customer.h"
 #include "Driver.h"
+#include "PremiumFleetDriver.h"
 #include "Cab.h"
 #include "Trip.h"
 #include "CabFactory.h"
+#include "SurgePricingStrategy.h"
 #include <vector>
 #include <memory>
 #include <map>
 #include <string>
+#include <mutex>
 
 // ============================================================================
-// DESIGN PATTERN: SINGLETON PATTERN & COMPOSITION/AGGREGATION
+// DESIGN PATTERN: SINGLETON, STRATEGY & THREAD-SAFE FLEET ORCHESTRATOR
 // - Singleton: Ensures exactly ONE instance of BookingManager manages fleet.
-// - STL Containers: Uses vector, map, smart pointers (std::shared_ptr) to
-//   aggregate Customers, Drivers, Cabs, and Trips.
+// - Strategy Pattern: Injects ISurgeStrategy dynamically for live surge pricing.
+// - Static Telemetry: Tracks total system revenue generated across all rides.
+// - Concurrency: Mutex protection for multi-threaded Winsock requests.
 // ============================================================================
 
 class BookingManager {
@@ -25,8 +29,13 @@ private:
     std::vector<std::shared_ptr<Cab>> cabs;
     std::vector<Trip> trips;
 
-    // Singleton Instance
+    std::shared_ptr<ISurgeStrategy> activeSurgeStrategy;
+    std::string surgeModeName;
+    mutable std::mutex managerMutex;
+
+    // Static Data Members (Unit 2)
     static BookingManager* instance;
+    static double totalSystemRevenue;
 
     // Private Constructor & Destructor for Singleton
     BookingManager();
@@ -37,11 +46,13 @@ private:
     BookingManager& operator=(const BookingManager&) = delete;
 
 public:
-    // Singleton Accessor
+    // Singleton Accessor & Static Telemetry
     static BookingManager* getInstance();
+    static double getTotalSystemRevenue();
 
     // Setup Default Data if files don't exist
     void initializeDefaultData();
+    void ensureAdvancedFleet();
 
     // Data Persistence (CSV File Handling)
     void saveData();
@@ -65,10 +76,19 @@ public:
     std::shared_ptr<Driver> findDriverByID(const std::string& driverID);
     std::shared_ptr<Driver> findAvailableDriverForCabType(const std::string& cabTypeCategory);
 
-    // Booking Core Workflow
-    double estimateFare(const std::string& cabTypeCategory, double distanceKm);
+    // Surge Pricing Strategy (Strategy Pattern - OCP)
+    void setSurgeStrategy(const std::string& mode);
+    double getCurrentSurgeMultiplier(bool isCarpool = false) const;
+    std::string getSurgeStrategyName() const;
+    std::string getSurgeReason() const;
+
+    // Booking Core Workflow & Lifecycle Transitions
+    double estimateFare(const std::string& cabTypeCategory, double distanceKm, bool isCarpool = false);
     Trip bookRide(const std::string& customerID, const std::string& cabTypeCategory, 
-                  const std::string& pickup, const std::string& destination, double distanceKm);
+                  const std::string& pickup, const std::string& destination, double distanceKm,
+                  bool isCarpool = false);
+    double cancelRide(const std::string& tripID);
+    void triggerDriverSOS(const std::string& driverID, const std::string& reason);
 
     // History & Telemetry
     std::vector<Trip> getCustomerTripHistory(const std::string& customerID) const;
