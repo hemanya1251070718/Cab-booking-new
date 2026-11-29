@@ -274,7 +274,7 @@ function loginSuccess(userObj, role) {
     document.getElementById('mainAppWrapper').classList.remove('hidden');
 
     document.getElementById('badgeUserName').innerText = userObj.name;
-    document.getElementById('badgeUserRole').innerText = `${role === 'passenger' ₹ 'Passenger' : 'Driver'} (${userObj.id})`;
+    document.getElementById('badgeUserRole').innerText = `${role === 'passenger' ? 'Passenger' : 'Driver'} (${userObj.id})`;
 
     if (role === 'passenger') {
         document.getElementById('badgeWalletContainer').classList.remove('hidden');
@@ -398,7 +398,7 @@ async function geocodeAddress(address, cityName) {
 
     try {
         const query = encodeURIComponent(`${trimmed}, ${cityInfo.name}, India`);
-        const url = `https://nominatim.openstreetmap.org/search₹format=json&q=${query}&countrycodes=in&limit=1&addressdetails=1`;
+        const url = `https://nominatim.openstreetmap.org/search?format=json&q=${query}&countrycodes=in&limit=1&addressdetails=1`;
         const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
         if (res.ok) {
             const results = await res.json();
@@ -456,9 +456,9 @@ async function calculateOSRMRoute() {
             geocodeAddress(dropName, cityInfo.name)
         ]);
 
-        pickupCoords = pickupGeo ₹ pickupGeo.coords : cityInfo.center;
-        dropCoords = dropGeo ₹ dropGeo.coords : cityInfo.center;
-        pickupGeoSource = pickupGeo ₹ pickupGeo.source : 'OpenStreetMap';
+        pickupCoords = pickupGeo ? pickupGeo.coords : cityInfo.center;
+        dropCoords = dropGeo ? dropGeo.coords : cityInfo.center;
+        pickupGeoSource = pickupGeo ? pickupGeo.source : 'OpenStreetMap';
     }
 
     if (pickupName === dropName) {
@@ -472,7 +472,7 @@ async function calculateOSRMRoute() {
     calcBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Calculating Route & Fares in C++...`;
 
     // Fetch driving route polyline from OSRM / OpenStreetMap
-    const url = `https://router.project-osrm.org/route/v1/driving/${pickupCoords[1]},${pickupCoords[0]};${dropCoords[1]},${dropCoords[0]}₹overview=full&geometries=geojson`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${pickupCoords[1]},${pickupCoords[0]};${dropCoords[1]},${dropCoords[0]}?overview=full&geometries=geojson`;
 
     try {
         const res = await fetch(url);
@@ -641,7 +641,7 @@ function updateHeaderBadges() {
     if (!currentUser) return;
     const user = currentUser.userObject;
     document.getElementById('badgeUserName').innerText = user.name;
-    const balance = user.wallet !== undefined ₹ user.wallet : 0;
+    const balance = user.wallet !== undefined ? user.wallet : 0;
     document.getElementById('badgeWalletBalance').innerText = `₹${balance.toFixed(2)}`;
     document.getElementById('walletCurrentAmount').innerText = `₹${balance.toFixed(2)}`;
 }
@@ -658,7 +658,7 @@ async function renderCustomerWalletSection() {
     }
 
     const totalSpent = myTrips.reduce((sum, t) => sum + t.fare, 0);
-    const avgSpent = myTrips.length > 0 ₹ (totalSpent / myTrips.length) : 0;
+    const avgSpent = myTrips.length > 0 ? (totalSpent / myTrips.length) : 0;
 
     document.getElementById('walletStatRides').innerText = `${myTrips.length} Rides`;
     document.getElementById('walletStatSpending').innerText = `₹${totalSpent.toFixed(2)}`;
@@ -771,7 +771,7 @@ async function refreshAdminDashboard() {
                 <td>${d.license}</td>
                 <td>${d.cabId || 'Unassigned'}</td>
                 <td>${d.location}</td>
-                <td><span class="driver-status-badge ${d.isAvailable ₹ 'available' : 'ontrip'}">${d.isAvailable ₹ 'Available' : 'On Trip'}</span></td>
+                <td><span class="driver-status-badge ${d.isAvailable ? 'available' : 'ontrip'}">${d.isAvailable ? 'Available' : 'On Trip'}</span></td>
                 <td><strong class="text-green">₹${d.earnings.toFixed(2)}</strong></td>
             </tr>
         `).join('');
